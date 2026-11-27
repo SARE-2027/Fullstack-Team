@@ -17,13 +17,17 @@ public static class ServiceCollectionExtensions
     {
         services.AddHttpContextAccessor();
         services.AddScoped<ICurrentUserService, CurrentUserService>();
-        services.AddScoped<ICartNotificationService, CartNotificationService>(); services.AddSingleton<CartRegistrationGate>();
+        services.AddScoped<ICartNotificationService, CartNotificationService>();
         services.AddSingleton<CartRegistrationGate>();
+        services.AddScoped<IShelfNotificationService, ShelfNotificationService>();
+        services.AddSingleton<ShelfRegistrationGate>();
 
         services.AddControllers();
         services.AddProblemDetails();
         services.AddExceptionHandler<GlobalExceptionHandler>();
-        services.AddSignalR().AddHubOptions<SARE.Api.Hubs.CartHub>(options => options.MaximumReceiveMessageSize = 256 * 1024);
+        services.AddSignalR()
+            .AddHubOptions<SARE.Api.Hubs.CartHub>(options => options.MaximumReceiveMessageSize = 256 * 1024)
+            .AddHubOptions<SARE.Api.Hubs.ShelfHub>(options => options.MaximumReceiveMessageSize = 256 * 1024);
 
         services.AddCors(options =>
         {
@@ -60,7 +64,7 @@ public static class ServiceCollectionExtensions
             {
                 OnMessageReceived = context =>
                 {
-                    if (context.Request.Path.StartsWithSegments("/hubs/cart") &&
+                    if (context.Request.Path.StartsWithSegments("/hubs") &&
                         context.Request.Query.TryGetValue("access_token", out var token))
                         context.Token = token;
                     return Task.CompletedTask;

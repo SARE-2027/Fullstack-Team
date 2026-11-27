@@ -1,7 +1,9 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using SARE.Api.Authorization;
+using SARE.Application.Common.Interfaces;
 using SARE.Application.DTOs.Catalog;
+using SARE.Application.DTOs.Shelves;
 using SARE.Application.Services;
 
 namespace SARE.Api.Controllers;
@@ -9,9 +11,13 @@ namespace SARE.Api.Controllers;
 [ApiController]
 [Route("api/v1/dashboard")]
 [Authorize(Policy = AuthorizationPolicies.CatalogRead)]
-public sealed class DashboardController(CatalogDashboardService service) : ControllerBase
+public sealed class DashboardController(CatalogDashboardService service, IShelfService shelves) : ControllerBase
 {
     [HttpGet("summary")]
     public async Task<ActionResult<CatalogDashboardResponse>> GetSummary(CancellationToken cancellationToken) =>
         Ok(await service.GetSummaryAsync(cancellationToken));
+
+    [HttpGet("shelves/summary")]
+    public async Task<ActionResult<ShelfDashboardSummaryResponse>> GetShelvesSummary(CancellationToken cancellationToken) =>
+        Ok(await shelves.GetDashboardSummaryAsync(cancellationToken));
 }

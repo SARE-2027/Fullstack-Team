@@ -41,12 +41,18 @@ public static class DependencyInjection
         services.AddScoped<ICartRepository, CartRepository>();
         services.AddScoped<ISessionRepository, SessionRepository>();
         services.AddScoped<ICartMovementRepository, CartMovementRepository>();
+        services.AddScoped<IShelfRepository, ShelfRepository>();
         services.AddOptions<SARE.Application.Common.CartMovementOptions>()
             .Bind(configuration.GetSection("CartMovement"))
             .Validate(x => x.MinimumVisionConfidence is > 0 and <= 1
                 && x.DefaultWeightTolerancePercent is >= 0 and <= 100
                 && decimal.Round(x.DefaultWeightTolerancePercent, 2) == x.DefaultWeightTolerancePercent,
                 "Invalid movement thresholds.").ValidateOnStart();
+        services.AddOptions<SARE.Application.Common.ShelfOptions>()
+            .Bind(configuration.GetSection(SARE.Application.Common.ShelfOptions.SectionName))
+            .Validate(x => x.CorrelationWindowSeconds > 0
+                && x.OfflineThresholdSeconds > 0 && x.DefaultTelemetryIntervalSeconds > 0
+                && x.AlertTelemetryIntervalSeconds > 0, "Invalid shelf settings.").ValidateOnStart();
         services.AddScoped<IUserRepository, UserRepository>();
         services.AddScoped<IUnitOfWork, UnitOfWork>();
         services.AddScoped<DbInitializer>();

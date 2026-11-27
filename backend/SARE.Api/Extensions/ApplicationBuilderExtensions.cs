@@ -22,6 +22,7 @@ public static class ApplicationBuilderExtensions
 
         app.MapControllers();
         app.MapHub<CartHub>("/hubs/cart");
+        app.MapHub<ShelfHub>("/hubs/shelf");
 
         app.MapGet("/", () => "SARE API is running!");
 

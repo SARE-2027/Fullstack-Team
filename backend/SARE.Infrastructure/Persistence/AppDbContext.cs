@@ -27,7 +27,8 @@ public class AppDbContext(DbContextOptions<AppDbContext> options, TimeProvider? 
     public DbSet<CartEventReceipt> CartEventReceipts => Set<CartEventReceipt>();
     public DbSet<CartBasketAudit> CartBasketAudits => Set<CartBasketAudit>();
     public DbSet<CartBasketAuditItem> CartBasketAuditItems => Set<CartBasketAuditItem>();
-    public DbSet<ShelfEvent> ShelfEvents => Set<ShelfEvent>();
+    public DbSet<Shelf> Shelves => Set<Shelf>();
+    public DbSet<ShelfMovement> ShelfMovements => Set<ShelfMovement>();
     public DbSet<RefreshToken> RefreshTokens => Set<RefreshToken>();
 
     public override int SaveChanges() => SaveChanges(acceptAllChangesOnSuccess: true);
@@ -87,8 +88,8 @@ public class AppDbContext(DbContextOptions<AppDbContext> options, TimeProvider? 
                 case CartMovementItem observation when entry.State == EntityState.Added && observation.CreatedAt == default:
                     observation.CreatedAt = now;
                     break;
-                case ShelfEvent shelf when entry.State == EntityState.Added && shelf.CreatedAt == default:
-                    shelf.CreatedAt = now;
+                case ShelfMovement shelfMovement when entry.State == EntityState.Added && shelfMovement.CreatedAt == default:
+                    shelfMovement.CreatedAt = now;
                     break;
             }
         }
