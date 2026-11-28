@@ -5,7 +5,7 @@ using SARE.Application.Common.Exceptions;
 using SARE.Application.Common.Interfaces;
 using SARE.Application.DTOs.Auth;
 
-namespace SARE.Api.Controllers;
+namespace SARE.Api.Controllers.Auth;
 
 [ApiController]
 [Route("api/auth")]
@@ -115,9 +115,15 @@ public sealed class AuthController(
     [HttpPost("revoke")]
     [Authorize]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
     public async Task<IActionResult> Revoke([FromBody] string refreshToken, CancellationToken cancellationToken)
     {
-        await authService.RevokeTokenAsync(refreshToken, cancellationToken);
+        if (currentUserService.UserId is not { } userId)
+        {
+            return Unauthorized(new { error = "User is not authenticated." });
+        }
+
+        await authService.RevokeTokenAsync(userId, refreshToken, cancellationToken);
         return NoContent();
     }
 

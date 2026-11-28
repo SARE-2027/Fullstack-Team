@@ -1,10 +1,5 @@
 namespace SARE.Application.DTOs.Cart;
 
-public record LegacyStartSessionRequest(
-    string CartId,
-    Guid? UserId
-);
-
 public record CheckoutResponseDto(
     Guid SessionId,
     string CartId,

@@ -43,9 +43,18 @@ public sealed class AuthenticationIntegrationTests : IAsyncLifetime
         var next = (await refresh.Content.ReadFromJsonAsync<AuthResponse>())!;
         Assert.NotEqual(auth.RefreshToken, next.RefreshToken);
         Assert.Equal(HttpStatusCode.Unauthorized, (await _client.PostAsJsonAsync("/api/auth/refresh", new RefreshTokenRequest(auth.AccessToken, auth.RefreshToken))).StatusCode);
-        SetToken(next.AccessToken);
+        var otherReg = await _client.PostAsJsonAsync("/api/auth/register", new RegisterRequest("Other", "other@example.com", "Password123!"));
+        var otherAuth = (await otherReg.Content.ReadFromJsonAsync<AuthResponse>())!;
+        SetToken(otherAuth.AccessToken);
+        // Another authenticated user cannot revoke someone else's refresh token.
         Assert.Equal(HttpStatusCode.NoContent, (await _client.PostAsJsonAsync("/api/auth/revoke", next.RefreshToken)).StatusCode);
-        Assert.Equal(HttpStatusCode.Unauthorized, (await _client.PostAsJsonAsync("/api/auth/refresh", new RefreshTokenRequest(next.AccessToken, next.RefreshToken))).StatusCode);
+        var stillValid = await _client.PostAsJsonAsync("/api/auth/refresh", new RefreshTokenRequest(next.AccessToken, next.RefreshToken));
+        Assert.Equal(HttpStatusCode.OK, stillValid.StatusCode);
+        var latest = (await stillValid.Content.ReadFromJsonAsync<AuthResponse>())!;
+
+        SetToken(latest.AccessToken);
+        Assert.Equal(HttpStatusCode.NoContent, (await _client.PostAsJsonAsync("/api/auth/revoke", latest.RefreshToken)).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await _client.PostAsJsonAsync("/api/auth/refresh", new RefreshTokenRequest(latest.AccessToken, latest.RefreshToken))).StatusCode);
     }
 
     [Theory]

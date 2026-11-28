@@ -127,9 +127,10 @@ public sealed class AuthService(
         return await CreateAuthResponseAsync(user, roles, cancellationToken);
     }
 
-    public async Task RevokeTokenAsync(string refreshToken, CancellationToken cancellationToken = default)
+    public async Task RevokeTokenAsync(Guid userId, string refreshToken, CancellationToken cancellationToken = default)
     {
-        var token = await dbContext.RefreshTokens.FirstOrDefaultAsync(t => t.Token == refreshToken, cancellationToken);
+        var token = await dbContext.RefreshTokens
+            .FirstOrDefaultAsync(t => t.Token == refreshToken && t.UserId == userId, cancellationToken);
         if (token != null && !token.IsRevoked)
         {
             token.RevokedAtUtc = DateTime.UtcNow;

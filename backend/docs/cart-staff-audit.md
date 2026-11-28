@@ -25,7 +25,7 @@ are HTTP only; the administrator's SignalR connection subscribes to updates.
 - `staffRequestedAt`, `staffRequestReason` and `audit` travel in every full session.
   The audit includes its ID, initiating administrator,
   last stable weight, scanned pieces with names/prices, and draft total.
-- Admins invoke `JoinSessionsGroup`; initially/reconnecting they fetch `GET /api/sessions`.
+- Admins invoke `JoinSessionsGroup`; initially/reconnecting they fetch `GET /api/v1/admin/sessions`.
   Derive the open help queue and UI notifications from these session states. There
   is no separate durable notification stream or backend-generated toast text.
 
@@ -98,8 +98,7 @@ can impersonate an administrator. Device-only callers cannot start/approve a rec
    network retries with the original eventId never duplicate a scan.
 6. Cart sends the final stable weight-only report after all scanning/corrections.
    A weight-only report has `items: []`, the active `auditId` and a stable Weight object.
-   Its capture timestamp must follow counted scans. Weight evidence must be at most
-   30 seconds old at approval; request a fresh reading if necessary.
+   Its capture timestamp must follow counted scans. The administrator decides when to commit once a stable weight follows the last scan/correction.
 7. Employee confirms the physical contents to the administrator. Administrator reviews
    and commits. Matching weight is an additional check, not proof of product identity.
 

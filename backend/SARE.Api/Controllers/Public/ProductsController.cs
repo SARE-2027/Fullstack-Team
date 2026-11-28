@@ -4,7 +4,7 @@ using SARE.Application.Common.DTOs;
 using SARE.Application.DTOs.Catalog;
 using SARE.Application.Services;
 
-namespace SARE.Api.Controllers;
+namespace SARE.Api.Controllers.Public;
 
 [ApiController]
 [Route("api/v1/products")]

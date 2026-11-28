@@ -4,7 +4,7 @@ using SARE.Api.Authorization;
 using SARE.Application.Common.Interfaces;
 using SARE.Application.DTOs.Cart;
 
-namespace SARE.Api.Controllers;
+namespace SARE.Api.Controllers.Admin;
 
 [ApiController]
 [Route("api/v1/admin/sessions/{sessionId:guid}")]

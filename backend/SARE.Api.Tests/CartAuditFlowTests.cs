@@ -374,6 +374,25 @@ public sealed class CartAuditFlowTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task AuditCommitAllowsAdminControlledTimingAfterFinalWeight()
+    {
+        var audit = await StartAsync();
+        await ReportAsync([Scan("A")], audit: audit);
+        await ReportAsync([], new(0, 100, true), audit);
+        // Backdate the audit timestamps by 5 minutes to verify commit is not blocked by an age timeout.
+        await _factory.InDatabaseAsync(async db =>
+        {
+            var stored = await db.CartBasketAudits.Include(a => a.Items).SingleAsync(a => a.Id == audit);
+            var earlier = DateTime.UtcNow.AddMinutes(-5);
+            stored.StartedAtUtc = earlier;
+            foreach (var item in stored.Items) item.ScannedAtUtc = earlier.AddSeconds(2);
+            stored.LastWeightAtUtc = earlier.AddSeconds(5);
+            await db.SaveChangesAsync();
+        });
+        Assert.True((await AdminAsync("commit", audit)).Session.CanCheckout);
+    }
+
+    [Fact]
     public async Task AuditCommitRejectsWeightOutsideTheProductPercentage()
     {
         var audit = await StartAsync();
@@ -422,7 +441,7 @@ public sealed class CartAuditFlowTests : IAsyncLifetime
         Assert.Equal(HttpStatusCode.OK, start.StatusCode);
         var audit = (await start.Content.ReadFromJsonAsync<CartMovementResult>())!.Session.Audit!.Id;
         await ReportAsync([Scan("A")], audit: audit);
-        var sessions = await client.GetFromJsonAsync<List<CartSummaryResponse>>("/api/sessions");
+        var sessions = await client.GetFromJsonAsync<List<CartSummaryResponse>>("/api/v1/admin/sessions");
         Assert.Single(sessions!.Single(s => s.SessionId == _session).Audit!.Items);
         await ReportAsync([], new(0, 100, true), audit);
         var commit = await client.PostAsJsonAsync($"{root}/audit/commit", await CommandAsync(audit));

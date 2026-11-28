@@ -5,7 +5,7 @@ using SARE.Application.Common.DTOs;
 using SARE.Application.DTOs.Catalog;
 using SARE.Application.Services;
 
-namespace SARE.Api.Controllers;
+namespace SARE.Api.Controllers.Staff;
 
 [ApiController]
 [Route("api/v1/staff/products")]

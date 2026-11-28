@@ -571,16 +571,17 @@ public sealed class CartMovementProcessingTests : IAsyncLifetime
         await _factory.InDatabaseAsync(async db => { Assert.Empty(await db.CartEventReceipts.ToListAsync()); Assert.Empty(await db.SessionItems.ToListAsync()); });
     }
     [Fact]
-    public async Task HttpBoundaryAllowsStaffReadsButNotMutations()
+    public async Task HttpBoundaryRequiresAdminForSessionReadsAndMutations()
     {
         using var client = _factory.CreateClient();
-        Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync($"/api/sessions/{_sessionId}")).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync($"/api/v1/admin/sessions/{_sessionId}")).StatusCode);
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", _factory.CreateToken("staff"));
-        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync($"/api/sessions/{_sessionId}")).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync($"/api/v1/admin/sessions/{_sessionId}")).StatusCode);
         var request = Request([Scan("A")]);
-        Assert.Equal(HttpStatusCode.Forbidden, (await client.PostAsJsonAsync($"/api/cart/{_sessionId}/movements", request)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await client.PostAsJsonAsync($"/api/v1/admin/sessions/{_sessionId}/movements", request)).StatusCode);
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", _factory.CreateToken("admin"));
-        var response = await client.PostAsJsonAsync($"/api/cart/{_sessionId}/movements", request);
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync($"/api/v1/admin/sessions/{_sessionId}")).StatusCode);
+        var response = await client.PostAsJsonAsync($"/api/v1/admin/sessions/{_sessionId}/movements", request);
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.Equal(100, (await response.Content.ReadFromJsonAsync<CartMovementResult>())!.Session.TotalMinor);
     }

@@ -620,7 +620,7 @@ public sealed class CartPendingFlowTests : IAsyncLifetime
         await Assert.ThrowsAsync<HubException>(() => _cart.InvokeAsync<CartSummaryResponse>("CloseSession", _session));
         using var client = _factory.CreateClient();
         client.DefaultRequestHeaders.Authorization = new("Bearer", _factory.CreateToken());
-        var checkout = await client.PostAsync($"/api/cart/{_session}/checkout", null);
+        var checkout = await client.PostAsync($"/api/v1/admin/sessions/{_session}/checkout", null);
         Assert.False(checkout.IsSuccessStatusCode);
         Assert.False(pending.Session.CanCheckout);
     }
@@ -717,7 +717,7 @@ public sealed class CartPendingFlowTests : IAsyncLifetime
 
         using var client = _factory.CreateClient();
         client.DefaultRequestHeaders.Authorization = new("Bearer", _factory.CreateToken());
-        var http = await client.GetFromJsonAsync<CartSummaryResponse>($"/api/cart/{_session}");
+        var http = await client.GetFromJsonAsync<CartSummaryResponse>($"/api/v1/admin/sessions/{_session}");
         Assert.Equal(first.Movement.MovementId, http!.CurrentExitMovementId);
         Assert.Equal(200, http.UnconfirmedExitWeightG);
 

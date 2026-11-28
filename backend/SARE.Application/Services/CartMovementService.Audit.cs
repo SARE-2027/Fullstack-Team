@@ -228,9 +228,8 @@ public sealed partial class CartMovementService
 
     private static void RequireRecentAuditWeight(CartBasketAudit audit)
     {
-        if (!audit.LastStableWeightG.HasValue || !audit.LastWeightAtUtc.HasValue
-            || DateTime.UtcNow - audit.LastWeightAtUtc.Value > TimeSpan.FromSeconds(30))
-            throw new ConflictException("Send a stable audit weight from the cart within the last 30 seconds.", "AUDIT_WEIGHT_REQUIRED");
+        if (!audit.LastStableWeightG.HasValue || !audit.LastWeightAtUtc.HasValue)
+            throw new ConflictException("Send a final stable audit weight from the cart before committing.", "AUDIT_WEIGHT_REQUIRED");
     }
 
     private async Task<Session> RequireAuditCommandSessionAsync(Guid sessionId, CartAuditCommand request, CancellationToken ct)

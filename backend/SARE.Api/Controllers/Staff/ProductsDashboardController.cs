@@ -4,7 +4,7 @@ using SARE.Api.Authorization;
 using SARE.Application.DTOs.Catalog;
 using SARE.Application.Services;
 
-namespace SARE.Api.Controllers;
+namespace SARE.Api.Controllers.Staff;
 
 [ApiController]
 [Route("api/v1/dashboard/products")]

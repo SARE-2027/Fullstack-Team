@@ -3,7 +3,7 @@
 ## Packet and per-item decisions
 
 The Pi sends one finished movement through `ReportCartMovement(sessionId, request)`
-at `/hubs/cart`, or Admin HTTP `POST /api/cart/{sessionId}/movements`. The request
+at `/hubs/cart`, or Admin HTTP `POST /api/v1/admin/sessions/{sessionId}/movements`. The request
 contains message IDs, session sequence, boot ID, UTC interval, observations,
 and optional stable basket weight before/after. Enter/Exit require that weight.
 Partial or unstable packets fail input validation before any writes.
@@ -228,7 +228,7 @@ head decision, any automatic cascade, total, receipts and updated question balan
 save atomically and publish one full SessionUpdated. Resolved reports link to that
 decision through resolvedByMovementId; an exact retry never repeats the cascade.
 
-HTTP equivalent: Admin `POST /api/cart/{sessionId}/exit-confirmation`, same body/result.
+HTTP equivalent: Admin `POST /api/v1/admin/sessions/{sessionId}/exit-confirmation`, same body/result.
 The hub verifies the joined device credential and that the session belongs to its cart.
 
 Each `session.exitChoices` entry is one possible explanation of the saved exit:
