@@ -29,6 +29,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options, TimeProvider? 
     public DbSet<CartBasketAuditItem> CartBasketAuditItems => Set<CartBasketAuditItem>();
     public DbSet<Shelf> Shelves => Set<Shelf>();
     public DbSet<ShelfMovement> ShelfMovements => Set<ShelfMovement>();
+    public DbSet<ShelfMovementMatch> ShelfMovementMatches => Set<ShelfMovementMatch>();
     public DbSet<RefreshToken> RefreshTokens => Set<RefreshToken>();
 
     public override int SaveChanges() => SaveChanges(acceptAllChangesOnSuccess: true);

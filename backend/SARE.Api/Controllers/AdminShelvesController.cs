@@ -1,6 +1,8 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using SARE.Api.Authorization;
+using SARE.Application.Common.DTOs;
 using SARE.Application.Common.Interfaces;
 using SARE.Application.DTOs.Shelves;
 
@@ -19,8 +21,9 @@ public sealed class AdminShelvesController(IShelfService service) : ControllerBa
 
     [HttpGet]
     [Authorize(Policy = AuthorizationPolicies.CatalogRead)]
-    public async Task<ActionResult<IReadOnlyList<ShelfSummaryResponse>>> List(CancellationToken ct) =>
-        Ok(await service.GetAllShelvesAsync(ct));
+    public async Task<ActionResult<PagedResponse<ShelfSummaryResponse>>> List(
+        [FromQuery] ShelfQuery query, CancellationToken ct) =>
+        Ok(await service.GetShelvesAsync(query, ct));
 
     [HttpGet("{shelfId}")]
     [Authorize(Policy = AuthorizationPolicies.CatalogRead)]
@@ -41,8 +44,15 @@ public sealed class AdminShelvesController(IShelfService service) : ControllerBa
 
     [HttpPost("{shelfId}/reconcile")]
     [Authorize(Policy = AuthorizationPolicies.CatalogRead)]
-    public async Task<ActionResult<ShelfSummaryResponse>> Reconcile(string shelfId, CancellationToken ct) =>
-        Ok(await service.ReconcileShelfAsync(shelfId, ct));
+    public async Task<ActionResult<ShelfSummaryResponse>> Reconcile(
+        string shelfId, [FromQuery] bool includeOverduePickups = false, CancellationToken ct = default) =>
+        Ok(await service.ReconcileShelfAsync(shelfId, includeOverduePickups, ct));
+
+    [HttpPost("{shelfId}/movements/{movementId:guid}/resolve")]
+    [Authorize(Policy = AuthorizationPolicies.CatalogRead)]
+    public async Task<ActionResult<ShelfSummaryResponse>> ResolveMovement(
+        string shelfId, Guid movementId, CancellationToken ct) =>
+        Ok(await service.ResolveMovementAsync(shelfId, movementId, ct));
 
     [HttpGet("{shelfId}/movements")]
     [Authorize(Policy = AuthorizationPolicies.CatalogRead)]
@@ -54,6 +64,7 @@ public sealed class AdminShelvesController(IShelfService service) : ControllerBa
     // بديل HTTP للتليمتري بتوكن الهاردوير فقط (مثل PATCH /api/carts/{cartId}).
     [HttpPatch("/api/shelves/{shelfId}/telemetry")]
     [AllowAnonymous]
+    [EnableRateLimiting("ShelfHardwareTelemetry")]
     public async Task<ActionResult<ShelfTelemetryResponse>> UpdateTelemetry(
         string shelfId, [FromBody] UpdateShelfTelemetryRequest request,
         [FromHeader(Name = "X-Shelf-Token")] string? shelfToken, CancellationToken ct) =>

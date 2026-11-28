@@ -39,8 +39,14 @@ public sealed class ShelfMovementConfiguration : IEntityTypeConfiguration<ShelfM
 
         builder.HasIndex(movement => movement.EventId).IsUnique();
         builder.HasIndex(movement => new { movement.ShelfId, movement.Sequence }).IsUnique();
-        builder.HasIndex(movement => new { movement.VariantId, movement.ResolutionStatus, movement.CreatedAt });
-        builder.HasIndex(movement => new { movement.ShelfId, movement.ResolutionStatus, movement.CreatedAt });
+        builder.HasIndex(movement => new { movement.ShelfId, movement.CreatedAt });
+        builder.HasIndex(movement => new { movement.ShelfId, movement.ResolutionStatus, movement.MovementType, movement.CreatedAt })
+            .HasDatabaseName("ix_shelf_movements_open_by_shelf")
+            .HasFilter("resolution_status IN ('pending', 'requires_attention')");
+        builder.HasIndex(movement => new { movement.VariantId, movement.CreatedAt })
+            .HasDatabaseName("ix_shelf_movements_open_pickups_by_variant")
+            .HasFilter("movement_type = 'pickup' AND resolution_status = 'pending' AND remaining_quantity > 0");
         builder.HasIndex(movement => movement.MatchedSessionId);
+        builder.Property<uint>("Version").IsRowVersion();
     }
 }

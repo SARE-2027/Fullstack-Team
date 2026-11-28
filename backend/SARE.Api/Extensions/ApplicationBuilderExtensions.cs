@@ -19,6 +19,7 @@ public static class ApplicationBuilderExtensions
 
         app.UseAuthentication();
         app.UseAuthorization();
+        app.UseRateLimiter();
 
         app.MapControllers();
         app.MapHub<CartHub>("/hubs/cart");

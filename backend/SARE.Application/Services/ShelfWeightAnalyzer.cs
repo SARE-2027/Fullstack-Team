@@ -23,10 +23,22 @@ public sealed class ShelfWeightAnalyzer(IOptions<CartMovementOptions> cartOption
         return (int)Math.Min((long)quantity * unitAllowance, maxSafe);
     }
 
+    // سماحية إجمالي وزن الرف تعتمد على نسبة المنتج بحد أقصى أقل من نصف وزن القطعة لكل وحدة.
+    public long TotalWeightTolerance(int quantity, int unitWeightG, decimal? productTolerancePercent)
+    {
+        if (quantity <= 0 || unitWeightG <= 0) return 0;
+        var percent = _weightPolicy.ResolvePercent(productTolerancePercent);
+        var unitAllowance = CartWeightRange.For(unitWeightG, percent).Max - unitWeightG;
+        var maxPerUnit = Math.Max(0, (unitWeightG - 1) / 2);
+        return (long)quantity * Math.Min(unitAllowance, maxPerUnit);
+    }
+
     public bool MatchesExpectedTotalWeight(int actualWeightG, int expectedQuantity, int unitWeightG, decimal? productTolerancePercent)
     {
-        var expected = (long)Math.Max(0, expectedQuantity) * unitWeightG;
-        var tolerance = EffectiveTolerance(Math.Max(1, expectedQuantity), unitWeightG, productTolerancePercent);
+        if (expectedQuantity <= 0) return actualWeightG == 0;
+        if (unitWeightG <= 0) return false;
+        var expected = (long)expectedQuantity * unitWeightG;
+        var tolerance = TotalWeightTolerance(expectedQuantity, unitWeightG, productTolerancePercent);
         return Math.Abs(actualWeightG - expected) <= tolerance;
     }
 
@@ -45,9 +57,9 @@ public sealed class ShelfWeightAnalyzer(IOptions<CartMovementOptions> cartOption
 
         if (status == ShelfStatus.Restocking)
         {
-            var quantity = Math.Max(1, k);
-            return new(ShelfMovementType.Restock, ShelfMovementStatus.Resolved, delta > 0 ? quantity : -quantity, 0,
-                QuantityFromWeight(weightAfterG, unitWeightG), matched ? null : "RESTOCK_WEIGHT_ESTIMATED", true);
+            var newQuantity = QuantityFromWeight(weightAfterG, unitWeightG);
+            return new(ShelfMovementType.Restock, ShelfMovementStatus.Resolved, newQuantity - currentEstimatedQuantity, 0,
+                newQuantity, matched ? null : "RESTOCK_WEIGHT_ESTIMATED", true);
         }
 
         // الجسم الغريب أو الشذوذ يُغلق تلقائيًا عندما يعود الوزن إلى المتوقع للمخزون الحالي.

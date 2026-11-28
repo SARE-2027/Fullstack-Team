@@ -18,23 +18,31 @@ public record UpdateShelfTelemetryRequest(
 
 public record ShelfTelemetryResponse(
     string ShelfId, string Status, int CurrentWeightG, int EstimatedQuantity, short? BatteryPct,
-    int NextReportIntervalSeconds, DateTime AcknowledgedAt);
+    int NextReportIntervalSeconds, DateTime AcknowledgedAt, bool HasWeightDrift = false);
 
 public record ReportShelfMovementRequest(
     Guid EventId, int Sequence, int WeightBeforeG, int WeightAfterG, bool IsStable, DateTime OccurredAtUtc);
+
+public record ShelfMovementMatchResponse(Guid SessionId, Guid CartMovementId, int Quantity, DateTime MatchedAtUtc);
 
 public record ShelfMovementResponse(
     Guid Id, Guid EventId, int Sequence, string ShelfId, Guid VariantId, string MovementType,
     string ResolutionStatus, int WeightBeforeG, int WeightAfterG, int WeightDeltaG,
     int EstimatedQuantityDelta, int RemainingQuantity, bool IsMatched, Guid? MatchedSessionId,
     Guid? MatchedCartMovementId, Guid? CancelledByShelfMovementId, string? ReasonCode, bool IsOverdue,
-    DateTime OccurredAtUtc, DateTime CreatedAt, DateTime? ResolvedAtUtc);
+    DateTime OccurredAtUtc, DateTime CreatedAt, DateTime? ResolvedAtUtc,
+    IReadOnlyList<ShelfMovementMatchResponse>? Matches = null);
+
+public record ShelfQuery(
+    int Page = 1, int PageSize = 50, ShelfStatus? Status = null,
+    bool? LowStockOnly = null, bool? OnlineOnly = null, string? Search = null);
 
 public record ShelfSummaryResponse(
     string ShelfId, string? Label, string Status, Guid? VariantId, string? Barcode, string? ProductNameAr,
     string? ProductNameEn, int? UnitWeightG, int CurrentWeightG, int EstimatedQuantity, int LowStockThreshold,
     short? BatteryPct, string? SwVersion, DateTime? LastSeenAt, int LastMovementSequence, int NextSequence,
-    int PendingPickupCount, int OverduePickupCount, int OpenAttentionCount, bool IsOnline, bool IsLowStock);
+    int PendingPickupCount, int OverduePickupCount, int OpenAttentionCount, bool IsOnline, bool IsLowStock,
+    bool HasWeightDrift = false);
 
 public record ShelfMovementResult(
     Guid EventId, int NextSequence, ShelfMovementResponse Movement, ShelfSummaryResponse Shelf);

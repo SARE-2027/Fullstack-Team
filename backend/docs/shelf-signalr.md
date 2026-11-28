@@ -20,8 +20,10 @@ SignalR endpoint: `/hubs/shelf`.
 | `RegisterShelf` | `{ label?, variantId?, lowStockThreshold?, swVersion? }` (مجهول الهوية بشرط فتح البوابة) | `ShelfRegistrationResponse` (`shelfId`, `hardwareToken`, ...) |
 | `JoinShelfGroup` | `shelfId`, `hardwareToken` | `ShelfSummaryResponse` (مع `lastMovementSequence` و`nextSequence`) |
 | `LeaveShelfGroup` | `shelfId` | `void` (يفصل القناة ويعطل أوامر الاتصال) |
-| `UpdateShelfTelemetry` | `{ currentWeightG?, batteryPct?, swVersion?, status? }` (`status` يقبل `Active` أو `Disabled` فقط) | `ShelfTelemetryResponse` (`nextReportIntervalSeconds`: `60` عند `batteryPct <= 15` أو `Disabled`، وإلا `300`) |
+| `UpdateShelfTelemetry` | `{ currentWeightG?, batteryPct?, swVersion?, status? }` (`status` يقبل `Active` أو `Disabled` فقط) | `ShelfTelemetryResponse` (`nextReportIntervalSeconds`: `60` عند `batteryPct <= 15` أو `Disabled`، وإلا `300`، و`hasWeightDrift` عند انحراف الوزن عن المخزون المتوقع) |
 | `ReportShelfMovement` | `{ eventId, sequence, weightBeforeG, weightAfterG, isStable, occurredAtUtc }` (يجب أن يكون `occurredAtUtc` بتوقيت UTC وينتهي بـ `Z`) | `ShelfMovementResult` (`eventId`, `nextSequence`, `movement`, `shelf`) |
+
+> ملاحظة: بوابة تسجيل الرفوف (`ShelfRegistrationGate`) تعمل عبر `IDistributedCache` (ومقفولة افتراضيًا)، وتنبيهات البطارية والمخزون تُرسل مرة واحدة عند الانتقال لحالة الخطر حتى يتعافى الرف فوق الحد.
 
 ### أوامر الداشبورد والمشرفين (Admin / Staff)
 
@@ -32,10 +34,10 @@ SignalR endpoint: `/hubs/shelf`.
 
 ## 3. أحداث البث اللحظية للداشبورد (Server -> Clients)
 
-- `ShelfUpdated` (`ShelfSummaryResponse`): عند تحديث الوزن، المخزون، الحالة، الربط بسلة، أو التليمتري.
+- `ShelfUpdated` (`ShelfSummaryResponse`): عند تحديث الوزن، المخزون، الحالة، الربط بسلة، التليمتري، أو انتهاء الصلاحية التلقائي (ويشمل `hasWeightDrift`).
 - `ShelfMovementUpdated` (`ShelfMovementResponse`): عند تسجيل حركة جديدة أو تغيير حالتها (`MatchedToCart` / `ReturnedToShelf` / `Resolved`).
 - `LowShelfStockWarning`: `{ shelfId, label, variantId, estimatedQuantity, threshold }` عند وصول المخزون لـ `<= lowStockThreshold` في وضع `Active`.
-- `ShelfAnomalyDetected`: `{ shelfId, label, movementType, weightDeltaG, reasonCode }` عند تسجيل `Anomaly` أو `ForeignObject`.
+- `ShelfAnomalyDetected`: `{ shelfId, label, movementType, weightDeltaG, reasonCode }` عند تسجيل `Anomaly` أو `ForeignObject`، أو عند رصد انحراف وزن في التليمتري النشط (`TELEMETRY_WEIGHT_DRIFT`).
 - `LowShelfBatteryWarning`: `{ shelfId, batteryPct }` عند انخفاض البطارية لـ `<= 10%`.
 
 ## 4. قواعد الوزن وتحليل الحركات
@@ -48,7 +50,10 @@ SignalR endpoint: `/hubs/shelf`.
   - `Active` + وزن زاد وطابق `k` قطعة ← `Return` (`Resolved`)، ويُغلق أقدم `Pickup` مفتوح بحالة `Pending` على نفس الرف بتحويله إلى `ReturnedToShelf` **دون المساس بسجلات `MatchedToCart`**.
   - `Active` + وزن زاد ولم يطابق ← `ForeignObject` (`RequiresAttention`, `FOREIGN_OBJECT`) **دون زيادة المخزون**.
   - `Restocking` + أي تغير وزن ← `Restock` (`Resolved`) ويعيد حساب المخزون.
-- **إغلاق تنبيهات الشذوذ (`RequiresAttention` → `Resolved`):** تلقائيًا عند عودة الوزن للطبيعي، أو يدويًا عند الخروج من `Restocking` أو استدعاء `POST /api/v1/admin/shelves/{shelfId}/reconcile`.
+- **إغلاق تنبيهات الشذوذ والسحوبات المتأخرة:**
+  - `RequiresAttention` → `Resolved`: تلقائيًا عند عودة الوزن للطبيعي، أو عند الخروج من `Restocking`، أو عند تغيير المنتج (`VARIANT_REASSIGNED`)، أو يدويًا عبر `POST .../reconcile` أو `POST .../movements/{movementId}/resolve`.
+  - `Pending` المتأخرة (`isOverdue == true`): تُغلق يدويًا عبر `POST .../movements/{movementId}/resolve` أو `POST .../reconcile?includeOverduePickups=true`، أو تلقائيًا عبر `ShelfMaintenanceBackgroundService` بعد `Shelf:OverdueAutoExpireSeconds` (الافتراضي `86400` ثانية = 24 ساعة، و`0` يعطّل الإغلاق التلقائي) مع بث `ShelfUpdated` و`ShelfMovementUpdated`.
+- **ربط السلة المتعدد والجزئي:** تُحفظ كل علاقة ربط في `ShelfMovementMatches` (`matches` في `ShelfMovementResponse`) مع دعم الربط بأكثر من سلة، وإذا رُبط جزء من السحب بسلة وأُعيد الباقي للرف تصبح الحالة `Resolved` بالسبب `PARTIALLY_MATCHED_AND_RETURNED`. يتم الربط غير متزامنًا في الخلفية عبر `ShelfCorrelationWorker` عندما `Shelf:UseBackgroundCorrelation = true`.
 - **حالات العرض في الفرونت إند (`resolutionStatus` و`isOverdue`):**
   - `Pending` مع `isOverdue == false`: سُحب خلال آخر `180` ثانية (`Shelf:CorrelationWindowSeconds`).
   - `Pending` مع `isOverdue == true` أو `RequiresAttention`: يُميّز باللون الأحمر للمتابعة.
@@ -59,12 +64,14 @@ SignalR endpoint: `/hubs/shelf`.
 | Endpoint | Auth | الغرض |
 | --- | --- | --- |
 | `POST /api/v1/admin/shelves` | `Admin` | تسجيل رف يدويًا (`Cache-Control: no-store`) |
-| `PUT /api/v1/admin/shelves/{shelfId}/variant` | `Admin` | ربط/تغيير المنتج وحد التنبيه واسم الرف |
-| `GET /api/v1/admin/shelves` & `/{shelfId}` | `Admin`, `Staff` | عرض الرفوف وحالتها ومخزونها |
+| `PUT /api/v1/admin/shelves/{shelfId}/variant` | `Admin` | ربط/تغيير المنتج وحد التنبيه واسم الرف (يغلق حركات المنتج السابق المفتوحة) |
+| `GET /api/v1/admin/shelves` | `Admin`, `Staff` | عرض صفحة رفوف (`?page=&pageSize=&status=&lowStockOnly=&onlineOnly=&search=`) بصيغة `PagedResponse<ShelfSummaryResponse>` |
+| `GET /api/v1/admin/shelves/{shelfId}` | `Admin`, `Staff` | عرض تفاصيل رف واحد وحالته ومخزونه |
 | `PATCH /api/v1/admin/shelves/{shelfId}/status` | `Admin`, `Staff` | تغيير الحالة (`Active` / `Disabled` / `Restocking`) |
-| `POST /api/v1/admin/shelves/{shelfId}/reconcile` | `Admin`, `Staff` | إعادة معايرة المخزون وإغلاق تنبيهات الشذوذ |
-| `GET /api/v1/admin/shelves/{shelfId}/movements` | `Admin`, `Staff` | سجل حركات الرف (`?pendingOnly=true` / `?overdueOnly=true`) |
-| `PATCH /api/shelves/{shelfId}/telemetry` | `X-Shelf-Token` | بديل HTTP للتليمتري |
+| `POST /api/v1/admin/shelves/{shelfId}/reconcile` | `Admin`, `Staff` | إعادة معايرة المخزون وإغلاق الشذوذ (`?includeOverduePickups=true` لإغلاق المتأخرة) |
+| `POST /api/v1/admin/shelves/{shelfId}/movements/{movementId}/resolve` | `Admin`, `Staff` | إغلاق حركة `Pending` متأخرة أو `RequiresAttention` يدويًا |
+| `GET /api/v1/admin/shelves/{shelfId}/movements` | `Admin`, `Staff` | سجل حركات الرف (`?pendingOnly=true` / `?overdueOnly=true` / `?limit=100`) |
+| `PATCH /api/shelves/{shelfId}/telemetry` | `X-Shelf-Token` | بديل HTTP للتليمتري (محمي بـ Rate Limiter عبر `Shelf:TelemetryRateLimitPerMinute`) |
 | `GET /api/v1/dashboard/shelves/summary` | `Admin`, `Staff` | إحصائيات الرفوف والمخزون والتنبيهات للداشبورد |
 
 ## 6. ترقية قاعدة البيانات (PostgreSQL)

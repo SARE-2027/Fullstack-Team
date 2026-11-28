@@ -13,6 +13,8 @@ public class Shelf
     public int EstimatedQuantity { get; set; }
     public int LowStockThreshold { get; set; } = 2;
     public short? BatteryPct { get; set; }
+    public bool LowBatteryAlertActive { get; set; }
+    public bool LowStockAlertActive { get; set; }
     public string? SwVersion { get; set; }
     public DateTime? LastSeenAt { get; set; }
     public int LastMovementSequence { get; set; }

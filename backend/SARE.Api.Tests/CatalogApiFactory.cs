@@ -34,6 +34,8 @@ public sealed class CatalogApiFactory : WebApplicationFactory<Program>
     public bool SimulateSessionStartRace { get; set; }
     public bool SimulateMovementRace { get; set; }
     public bool SimulateShelfMovementRace { get; set; }
+    public bool EnableAsyncShelfCorrelation { get; init; }
+    public int? ShelfTelemetryRateLimitPerMinute { get; init; }
     public bool UseApplicationJwt { get; init; }
     public TimeProvider? TimeProviderOverride { get; set; }
     public string ImageRoot { get; } = Path.Combine(Path.GetTempPath(), "sare-image-tests", Guid.NewGuid().ToString("N"));
@@ -64,6 +66,11 @@ public sealed class CatalogApiFactory : WebApplicationFactory<Program>
             services.RemoveAll<IProductImageStore>();
             services.AddSingleton<IProductImageStore>(provider => new LocalProductImageStore(
                 ImageRoot, provider.GetRequiredService<ILogger<LocalProductImageStore>>()));
+            services.PostConfigure<SARE.Application.Common.ShelfOptions>(options =>
+            {
+                options.UseBackgroundCorrelation = EnableAsyncShelfCorrelation;
+                options.TelemetryRateLimitPerMinute = ShelfTelemetryRateLimitPerMinute ?? 0;
+            });
 
             services.PostConfigure<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme, options =>
             {
@@ -201,6 +208,9 @@ public sealed class CatalogApiFactory : WebApplicationFactory<Program>
             modelBuilder.Entity<SARE.Domain.Cart.Cart>().Property(cart => cart.LastSeenAt).IsConcurrencyToken();
             modelBuilder.Entity<SARE.Domain.Cart.Shelf>().Ignore("Version");
             modelBuilder.Entity<SARE.Domain.Cart.Shelf>().Property(shelf => shelf.LastSeenAt).IsConcurrencyToken();
+            modelBuilder.Entity<SARE.Domain.Cart.ShelfMovement>().Ignore("Version");
+            modelBuilder.Entity<SARE.Domain.Cart.ShelfMovement>().Property(movement => movement.RemainingQuantity).IsConcurrencyToken();
+            modelBuilder.Entity<SARE.Domain.Cart.ShelfMovement>().Property(movement => movement.ResolutionStatus).IsConcurrencyToken();
             modelBuilder.Entity<SARE.Domain.Cart.Session>().Ignore("Version");
             modelBuilder.Entity<SARE.Domain.Cart.Session>().Property(session => session.LastActivityAt).IsConcurrencyToken();
         }

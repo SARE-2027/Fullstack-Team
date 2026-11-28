@@ -8,6 +8,7 @@ public sealed class CreateShelfRequestValidator : AbstractValidator<CreateShelfR
 {
     public CreateShelfRequestValidator()
     {
+        RuleFor(x => x.VariantId).NotEqual(Guid.Empty).When(x => x.VariantId.HasValue);
         RuleFor(x => x.Label).MaximumLength(64);
         RuleFor(x => x.SwVersion).MaximumLength(32);
         RuleFor(x => x.LowStockThreshold).GreaterThanOrEqualTo(0).When(x => x.LowStockThreshold.HasValue);

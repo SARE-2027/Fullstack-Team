@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.EntityFrameworkCore;
@@ -16,7 +18,8 @@ public class ShelfHub(
     ShelfRegistrationGate registrationGate) : Hub
 {
     private const string ShelfConnectionKey = "AuthenticatedShelf";
-    private sealed record ShelfConnection(string ShelfId, string HardwareToken);
+    private const string ShelfAdminsJoinedKey = "ShelfAdminsJoined";
+    private sealed record ShelfConnection(string ShelfId, string VerifiedTokenHash);
     public const string ShelfAdminsGroup = "ShelfAdmins";
 
     public static string ShelfGroup(string shelfId) => $"shelf_{shelfId}";
@@ -25,7 +28,7 @@ public class ShelfHub(
     [AllowAnonymous]
     public Task<ShelfRegistrationResponse> RegisterShelf(CreateShelfRequest request) => ExecuteAsync(async () =>
     {
-        if (!registrationGate.IsOpen)
+        if (!await registrationGate.IsOpenAsync(Context.ConnectionAborted))
             throw new HubException("REGISTRATION_CLOSED: Shelf registration is closed. An admin must open it first.");
         if (request is null) throw new HubException("VALIDATION_FAILED: Request is required.");
         if (Context.Items.ContainsKey(ShelfConnectionKey))
@@ -35,20 +38,26 @@ public class ShelfHub(
     });
 
     [Authorize(Policy = AuthorizationPolicies.Admin)]
-    public bool SetShelfRegistrationOpen(bool open)
-    {
-        registrationGate.Set(open);
-        return registrationGate.IsOpen;
-    }
+    public Task<bool> SetShelfRegistrationOpen(bool open) =>
+        registrationGate.SetAsync(open, Context.ConnectionAborted);
 
     [Authorize(Policy = AuthorizationPolicies.Admin)]
-    public bool GetShelfRegistrationOpen() => registrationGate.IsOpen;
+    public Task<bool> GetShelfRegistrationOpen() =>
+        registrationGate.IsOpenAsync(Context.ConnectionAborted);
 
     [Authorize(Policy = AuthorizationPolicies.CatalogRead)]
-    public Task JoinShelvesGroup() => Groups.AddToGroupAsync(Context.ConnectionId, ShelfAdminsGroup);
+    public async Task JoinShelvesGroup()
+    {
+        Context.Items[ShelfAdminsJoinedKey] = true;
+        await Groups.AddToGroupAsync(Context.ConnectionId, ShelfAdminsGroup);
+    }
 
     [Authorize(Policy = AuthorizationPolicies.CatalogRead)]
-    public Task LeaveShelvesGroup() => Groups.RemoveFromGroupAsync(Context.ConnectionId, ShelfAdminsGroup);
+    public async Task LeaveShelvesGroup()
+    {
+        Context.Items.Remove(ShelfAdminsJoinedKey);
+        await Groups.RemoveFromGroupAsync(Context.ConnectionId, ShelfAdminsGroup);
+    }
 
     public Task<ShelfSummaryResponse> JoinShelfGroup(string shelfId, string? hardwareToken = null) => ExecuteAsync(async () =>
     {
@@ -64,8 +73,9 @@ public class ShelfHub(
         if (Context.Items.TryGetValue(ShelfConnectionKey, out var previous) && previous is ShelfConnection connection)
             await LeaveShelfGroup(connection.ShelfId);
 
-        await Groups.AddToGroupAsync(Context.ConnectionId, ShelfGroup(shelfId));
-        Context.Items[ShelfConnectionKey] = new ShelfConnection(shelfId, hardwareToken);
+        if (!Context.Items.ContainsKey(ShelfAdminsJoinedKey))
+            await Groups.AddToGroupAsync(Context.ConnectionId, ShelfGroup(shelfId));
+        Context.Items[ShelfConnectionKey] = new ShelfConnection(shelfId, shelf.TokenHash);
         // يرجع LastMovementSequence/NextSequence ليكمل الجهاز التسلسل بعد إعادة التشغيل.
         return await shelfService.GetShelfSummaryAsync(shelfId, Context.ConnectionAborted);
     });
@@ -83,8 +93,8 @@ public class ShelfHub(
     {
         var connection = await RequireShelfAsync();
         if (request is null) throw new HubException("VALIDATION_FAILED: Request is required.");
-        return await shelfService.UpdateTelemetryAsync(
-            connection.ShelfId, request, connection.HardwareToken, Context.ConnectionAborted);
+        return await shelfService.UpdateAuthenticatedTelemetryAsync(
+            connection.ShelfId, request, Context.ConnectionAborted);
     });
 
     public Task<ShelfMovementResult> ReportShelfMovement(ReportShelfMovementRequest request) => ExecuteAsync(async () =>
@@ -101,10 +111,13 @@ public class ShelfHub(
 
         var shelf = await shelves.GetByIdAsync(connection.ShelfId, Context.ConnectionAborted);
         if (shelf is null || string.IsNullOrWhiteSpace(shelf.TokenHash)
-            || !TokenHasher.VerifyToken(connection.HardwareToken, shelf.TokenHash))
+            || !HashesEqual(connection.VerifiedTokenHash, shelf.TokenHash))
             throw new HubException("INVALID_SHELF_TOKEN: Shelf credentials are no longer valid.");
         return connection;
     }
+
+    private static bool HashesEqual(string left, string right) =>
+        CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(left), Encoding.UTF8.GetBytes(right));
 
     private static async Task<T> ExecuteAsync<T>(Func<Task<T>> command)
     {

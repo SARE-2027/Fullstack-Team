@@ -26,4 +26,5 @@ public class ShelfMovement : BaseEntity
     public DateTime? ResolvedAtUtc { get; set; }
     public DateTime OccurredAtUtc { get; set; }
     public DateTime CreatedAt { get; set; }
+    public List<ShelfMovementMatch> Matches { get; set; } = [];
 }

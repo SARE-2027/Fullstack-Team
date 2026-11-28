@@ -52,7 +52,13 @@ public static class DependencyInjection
             .Bind(configuration.GetSection(SARE.Application.Common.ShelfOptions.SectionName))
             .Validate(x => x.CorrelationWindowSeconds > 0
                 && x.OfflineThresholdSeconds > 0 && x.DefaultTelemetryIntervalSeconds > 0
-                && x.AlertTelemetryIntervalSeconds > 0, "Invalid shelf settings.").ValidateOnStart();
+                && x.AlertTelemetryIntervalSeconds > 0
+                && x.LowBatteryThresholdPct is >= 0 and <= 100
+                && x.AlertBatteryThresholdPct is >= 0 and <= 100
+                && x.AlertBatteryThresholdPct >= x.LowBatteryThresholdPct
+                && x.OverdueAutoExpireSeconds >= 0
+                && x.MaintenanceIntervalSeconds > 0
+                && x.TelemetryRateLimitPerMinute >= 0, "Invalid shelf settings.").ValidateOnStart();
         services.AddScoped<IUserRepository, UserRepository>();
         services.AddScoped<IUnitOfWork, UnitOfWork>();
         services.AddScoped<DbInitializer>();

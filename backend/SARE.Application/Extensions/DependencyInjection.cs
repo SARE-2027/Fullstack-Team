@@ -19,7 +19,8 @@ public static class DependencyInjection
         services.AddScoped<ICartService, CartService>();
         services.AddScoped<ICartMovementService, CartMovementService>();
         services.AddScoped<CartMovementProcessor>();
-        services.AddScoped<ShelfWeightAnalyzer>();
+        services.AddSingleton<ShelfWeightAnalyzer>();
+        services.AddSingleton<IShelfCorrelationQueue, ShelfCorrelationChannel>();
         services.AddScoped<IShelfService, ShelfService>();
         services.AddScoped<IShelfCorrelationService, ShelfCorrelationService>();
         services.AddValidatorsFromAssemblyContaining<CategoryService>();
