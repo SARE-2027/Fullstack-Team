@@ -257,3 +257,49 @@ Authorization: Bearer {{adminToken}}
 ### Dashboard: complete catalog counters
 GET {{baseUrl}}/api/v1/dashboard/summary
 Authorization: Bearer {{staffToken}}
+
+### Payments: list available public payment methods
+GET {{baseUrl}}/api/v1/payment-methods?channel=kiosk
+
+### Admin: list all configured payment methods
+GET {{baseUrl}}/api/v1/admin/payment-methods
+Authorization: Bearer {{adminToken}}
+
+### Admin: update Vodafone Cash merchant wallet phone without restart
+PUT {{baseUrl}}/api/v1/admin/payment-methods/vodafone_cash
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "nameAr": "فودافون كاش",
+  "nameEn": "Vodafone Cash",
+  "descriptionAr": "تحويل سريع عبر فودافون كاش",
+  "descriptionEn": "Fast transfer via Vodafone Cash",
+  "iconKey": "vodafone_cash",
+  "isEnabled": true,
+  "sortOrder": 30,
+  "requiresAuthenticatedUser": false,
+  "supportsKiosk": true,
+  "supportsMobile": true,
+  "supportsWalletTopUp": true,
+  "minAmountMinor": null,
+  "maxAmountMinor": null,
+  "expiresInSeconds": 900,
+  "settingsJson": "{\"merchantPhone\":\"01012345678\",\"merchantName\":\"SARE Market\"}"
+}
+
+### Staff: list pending cashier & transfer queue
+GET {{baseUrl}}/api/v1/staff/payments/pending
+Authorization: Bearer {{staffToken}}
+
+### Transfer Inbox Webhook: Vodafone Cash / InstaPay SMS auto-match
+POST {{baseUrl}}/api/v1/payments/webhooks/transfer-inbox
+X-Transfer-Secret: sare_dev_transfer_inbox_secret_2026!
+Content-Type: application/json
+
+{
+  "providerKey": "vodafone_cash",
+  "rawMessage": "تم استلام مبلغ 65.00 جنيه من رقم 01012345678 رصيدك الحالي 500 جنيه",
+  "externalEventId": "sms-demo-001"
+}
+
