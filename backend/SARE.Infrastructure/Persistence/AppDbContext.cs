@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
 using SARE.Domain.Catalog;
 using SARE.Domain.Cart;
+using SARE.Domain.Payments;
 using SARE.Domain.Users;
 using CartEntity = SARE.Domain.Cart.Cart;
 
@@ -29,6 +30,11 @@ public class AppDbContext(DbContextOptions<AppDbContext> options, TimeProvider? 
     public DbSet<CartBasketAuditItem> CartBasketAuditItems => Set<CartBasketAuditItem>();
     public DbSet<ShelfEvent> ShelfEvents => Set<ShelfEvent>();
     public DbSet<RefreshToken> RefreshTokens => Set<RefreshToken>();
+    public DbSet<PaymentMethod> PaymentMethods => Set<PaymentMethod>();
+    public DbSet<PaymentTransaction> PaymentTransactions => Set<PaymentTransaction>();
+    public DbSet<UserWallet> UserWallets => Set<UserWallet>();
+    public DbSet<WalletLedgerEntry> WalletLedgerEntries => Set<WalletLedgerEntry>();
+    public DbSet<PaymentWebhookEvent> PaymentWebhookEvents => Set<PaymentWebhookEvent>();
 
     public override int SaveChanges() => SaveChanges(acceptAllChangesOnSuccess: true);
 
@@ -89,6 +95,23 @@ public class AppDbContext(DbContextOptions<AppDbContext> options, TimeProvider? 
                     break;
                 case ShelfEvent shelf when entry.State == EntityState.Added && shelf.CreatedAt == default:
                     shelf.CreatedAt = now;
+                    break;
+                case PaymentMethod method:
+                    method.UpdatedAtUtc = now;
+                    break;
+                case PaymentTransaction payment:
+                    if (entry.State == EntityState.Added && payment.CreatedAtUtc == default)
+                        payment.CreatedAtUtc = now;
+                    payment.UpdatedAtUtc = now;
+                    break;
+                case UserWallet wallet:
+                    wallet.UpdatedAtUtc = now;
+                    break;
+                case WalletLedgerEntry ledger when entry.State == EntityState.Added && ledger.CreatedAtUtc == default:
+                    ledger.CreatedAtUtc = now;
+                    break;
+                case PaymentWebhookEvent webhook when entry.State == EntityState.Added && webhook.ReceivedAtUtc == default:
+                    webhook.ReceivedAtUtc = now;
                     break;
             }
         }

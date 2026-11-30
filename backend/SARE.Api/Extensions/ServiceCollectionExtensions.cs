@@ -4,6 +4,7 @@ using Microsoft.IdentityModel.Tokens;
 using Microsoft.OpenApi;
 using SARE.Api.Services;
 using SARE.Application.Common.Interfaces;
+using SARE.Application.Common.Interfaces.Payments;
 using SARE.Infrastructure.Authentication;
 using SARE.Api.Authorization;
 using SARE.Api.Middlewares;
@@ -17,7 +18,9 @@ public static class ServiceCollectionExtensions
     {
         services.AddHttpContextAccessor();
         services.AddScoped<ICurrentUserService, CurrentUserService>();
-        services.AddScoped<ICartNotificationService, CartNotificationService>(); services.AddSingleton<CartRegistrationGate>();
+        services.AddScoped<CartNotificationService>();
+        services.AddScoped<ICartNotificationService>(sp => sp.GetRequiredService<CartNotificationService>());
+        services.AddScoped<IPaymentNotificationService>(sp => sp.GetRequiredService<CartNotificationService>());
         services.AddSingleton<CartRegistrationGate>();
 
         services.AddControllers();

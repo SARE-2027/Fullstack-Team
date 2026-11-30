@@ -4,6 +4,7 @@ using System.Text.Json;
 using FluentValidation;
 using SARE.Application.Common.Exceptions;
 using SARE.Application.Common.Interfaces;
+using SARE.Application.Common.Interfaces.Payments;
 using SARE.Application.DTOs.Cart;
 using SARE.Domain.Cart;
 using SARE.Domain.Enums;
@@ -14,7 +15,8 @@ public sealed partial class CartMovementService(
     ISessionRepository sessions, ICartMovementRepository repository,
     IProductVariantRepository variants, ISessionService sessionService,
     ICartNotificationService notifications, IValidator<CartMovementRequest> validator,
-    CartMovementProcessor processor) : ICartMovementService
+    CartMovementProcessor processor,
+    IPaymentService? paymentService = null) : ICartMovementService
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
@@ -177,6 +179,8 @@ public sealed partial class CartMovementService(
         item.RemovalRequestedAt = requested ? DateTime.UtcNow : null;
         // تحديث الجلسة يحدّث Version ويحفظ علامة البند في نفس SaveChanges.
         await sessions.UpdateAsync(session, ct);
+        if (requested && paymentService is not null)
+            await paymentService.CancelPendingForSessionAsync(sessionId, "REMOVAL_REQUESTED", ct);
         // نقرأ الحالة المحفوظة التي ستظهر لكل المشتركين.
         var summary = await sessionService.GetSessionSummaryAsync(sessionId, ct);
         // الإشعار بعد الحفظ، بنفس DTO المستخدمة للقراءة والرد.
@@ -263,6 +267,14 @@ public sealed partial class CartMovementService(
             // طلب مطابق سبق هذا الطلب أثناء الحفظ؛ نقرأ نتيجة الطلب الذي نجح.
             var winner = await repository.GetReceiptAsync(receipt.Id, ct) ?? throw new ConflictException("Retry the same eventId.");
             return await ReplayAsync(winner, session.Id, movement.Id, receipt.PayloadHash, ct);
+        }
+        // أي حركة سلة أو مراجعة جديدة تُلغي محاولة الدفع المعلّقة تلقائيًا حتى لا يتطابق مبلغ قديم مع سلة تغيّرت.
+        if (paymentService is not null)
+        {
+            var cancelReason = session.BasketState is BasketState.NeedsStaff or BasketState.Auditing
+                ? "STAFF_REVIEW_REQUESTED"
+                : "BASKET_MODIFIED";
+            await paymentService.CancelPendingForSessionAsync(session.Id, cancelReason, ct);
         }
         // هذه القراءة بعد نجاح الحفظ الفعلي، فتطابق ما في قاعدة البيانات.
         var result = await ResultAsync(receipt.Id, movement, ct);

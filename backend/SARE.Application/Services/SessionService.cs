@@ -2,6 +2,7 @@ using FluentValidation;
 using SARE.Application.Common.Exceptions;
 using ValidationException = SARE.Application.Common.Exceptions.ValidationException;
 using SARE.Application.Common.Interfaces;
+using SARE.Application.Common.Interfaces.Payments;
 using SARE.Application.Common.Security;
 using SARE.Application.DTOs.Cart;
 using SARE.Domain.Cart;
@@ -18,7 +19,8 @@ public class SessionService(
     IUnitOfWork uow,
     IValidator<StartSessionRequest>? startValidator = null,
     IValidator<CloseSessionRequest>? closeValidator = null,
-    IValidator<UpdateCartTelemetryRequest>? telemetryValidator = null) : ISessionService
+    IValidator<UpdateCartTelemetryRequest>? telemetryValidator = null,
+    IPaymentRepository? payments = null) : ISessionService
 {
     public Task<IReadOnlyList<CartSummaryResponse>> GetSessionsAsync(CancellationToken ct = default)
     {
@@ -254,6 +256,18 @@ public class SessionService(
             if (cart is not null)
             {
                 await carts.UpdateAsync(cart, ct);
+            }
+            if (payments is not null)
+            {
+                var pendingPayment = await payments.GetActivePendingForSessionAsync(session.Id, ct);
+                if (pendingPayment is not null)
+                {
+                    pendingPayment.Status = PaymentStatus.Cancelled;
+                    pendingPayment.FailureCode = "SESSION_CLOSED";
+                    pendingPayment.FailureReason = "Pending payment cancelled because the session was closed.";
+                    pendingPayment.UpdatedAtUtc = now;
+                    await payments.UpdateTransactionAsync(pendingPayment, ct);
+                }
             }
         }, ct);
 
