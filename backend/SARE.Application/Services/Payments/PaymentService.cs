@@ -685,7 +685,7 @@ public sealed partial class PaymentService(
             tx.CompletedAtUtc);
     }
 
-    internal static SessionPaymentSummaryDto ToSessionSummaryDto(PaymentTransaction tx) => new(
+    public static SessionPaymentSummaryDto ToSessionSummaryDto(PaymentTransaction tx) => new(
         tx.Id,
         tx.PaymentMethodCode,
         tx.ProviderKey,

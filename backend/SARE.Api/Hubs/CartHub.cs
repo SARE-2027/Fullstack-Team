@@ -1,11 +1,13 @@
 using Microsoft.AspNetCore.SignalR;
 using SARE.Application.Common.Interfaces;
+using SARE.Application.Common.Interfaces.Payments;
 using SARE.Application.Common.Security;
 using Microsoft.AspNetCore.Authorization;
 using SARE.Api.Authorization;
 using SARE.Api.Services;
 using SARE.Domain.Users;
 using SARE.Application.DTOs.Cart;
+using SARE.Application.DTOs.Payments;
 using SARE.Application.Common.Exceptions;
 using Microsoft.EntityFrameworkCore;
 
@@ -17,6 +19,8 @@ public class CartHub(
     ISessionService sessionService,
     ICartService cartService,
     ICartMovementService movementService,
+    IPaymentService paymentService,
+    ISessionClaimService claimService,
     CartRegistrationGate registrationGate) : Hub
 {
     private const string CartConnectionKey = "AuthenticatedCart";
@@ -60,6 +64,18 @@ public class CartHub(
     public Task LeaveSessionsGroup()
     {
         return Groups.RemoveFromGroupAsync(Context.ConnectionId, SessionAdminsGroup);
+    }
+
+    [Authorize(Policy = AuthorizationPolicies.CatalogRead)]
+    public Task JoinCashierQueueGroup()
+    {
+        return Groups.AddToGroupAsync(Context.ConnectionId, CashierQueueGroup);
+    }
+
+    [Authorize(Policy = AuthorizationPolicies.CatalogRead)]
+    public Task LeaveCashierQueueGroup()
+    {
+        return Groups.RemoveFromGroupAsync(Context.ConnectionId, CashierQueueGroup);
     }
 
     public async Task<CartSummaryResponse?> JoinCartGroup(string cartId, string? hardwareToken = null)
@@ -168,6 +184,63 @@ public class CartHub(
         await RequireCartSessionAsync(connection.CartId, sessionId);
         // A device closes its session without impersonating an administrative user.
         return await sessionService.CloseSessionAsync(sessionId, ct: Context.ConnectionAborted);
+    });
+
+    public Task<AvailablePaymentMethodsResponse> GetPaymentMethods(Guid sessionId) => ExecuteAsync(async () =>
+    {
+        var connection = await RequireCartAsync();
+        await RequireCartSessionAsync(connection.CartId, sessionId);
+        return await paymentService.GetAvailableMethodsAsync("kiosk", sessionId, userId: null, Context.ConnectionAborted);
+    });
+
+    public Task<PaymentInitiationResponse> InitiatePayment(Guid sessionId, InitiatePaymentRequest request) => ExecuteAsync(async () =>
+    {
+        var connection = await RequireCartAsync();
+        await RequireCartSessionAsync(connection.CartId, sessionId);
+        if (request is null) throw new HubException("VALIDATION_FAILED: Request is required.");
+        return await paymentService.InitiateSessionPaymentAsync(
+            sessionId, request, callerUserId: null, isDeviceOrAdmin: true, Context.ConnectionAborted);
+    });
+
+    public Task<PaymentTransactionResponse> SubmitTransferProof(
+        Guid sessionId,
+        Guid paymentId,
+        SubmitTransferProofRequest request) => ExecuteAsync(async () =>
+    {
+        var connection = await RequireCartAsync();
+        await RequireCartSessionAsync(connection.CartId, sessionId);
+        if (request is null) throw new HubException("VALIDATION_FAILED: Request is required.");
+        return await paymentService.SubmitTransferProofAsync(
+            sessionId, paymentId, request, callerUserId: null, isDeviceOrAdmin: true, Context.ConnectionAborted);
+    });
+
+    public Task<PaymentTransactionResponse> CancelPayment(Guid sessionId, Guid paymentId) => ExecuteAsync(async () =>
+    {
+        var connection = await RequireCartAsync();
+        await RequireCartSessionAsync(connection.CartId, sessionId);
+        return await paymentService.CancelPaymentAsync(
+            sessionId, paymentId, callerUserId: null, isDeviceOrAdmin: true, reason: "CANCELLED_BY_CART", Context.ConnectionAborted);
+    });
+
+    public Task<PaymentTransactionResponse?> GetSessionPayment(Guid sessionId) => ExecuteAsync(async () =>
+    {
+        var connection = await RequireCartAsync();
+        await RequireCartSessionAsync(connection.CartId, sessionId);
+        return await paymentService.GetLatestSessionPaymentAsync(sessionId, Context.ConnectionAborted);
+    });
+
+    public Task<SessionClaimCodeResponse> CreateSessionClaimCode(Guid sessionId) => ExecuteAsync(async () =>
+    {
+        var connection = await RequireCartAsync();
+        await RequireCartSessionAsync(connection.CartId, sessionId);
+        return await claimService.CreateClaimCodeAsync(sessionId, connection.CartId, Context.ConnectionAborted);
+    });
+
+    public Task<CartSummaryResponse> AttachCustomer(Guid sessionId, string nfcUid) => ExecuteAsync(async () =>
+    {
+        var connection = await RequireCartAsync();
+        await RequireCartSessionAsync(connection.CartId, sessionId);
+        return await claimService.AttachCustomerByNfcAsync(sessionId, connection.CartId, nfcUid, Context.ConnectionAborted);
     });
 
     private async Task<CartConnection> RequireCartAsync()
