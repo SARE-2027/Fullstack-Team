@@ -1,0 +1,11 @@
+**/bin/
+**/obj/
+**/.vs/
+**/.git/
+**/TestResults/
+SARE.Api.Tests/
+docs/
+**/*.user
+**/App_Data/
+.DS_Store
+Thumbs.db
