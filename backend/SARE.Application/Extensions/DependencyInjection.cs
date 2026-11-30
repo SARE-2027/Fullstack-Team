@@ -1,7 +1,9 @@
 using FluentValidation;
 using Microsoft.Extensions.DependencyInjection;
 using SARE.Application.Services;
+using SARE.Application.Services.Payments;
 using SARE.Application.Common.Interfaces;
+using SARE.Application.Common.Interfaces.Payments;
 
 namespace SARE.Application.Extensions;
 
@@ -19,6 +21,11 @@ public static class DependencyInjection
         services.AddScoped<ICartService, CartService>();
         services.AddScoped<ICartMovementService, CartMovementService>();
         services.AddScoped<CartMovementProcessor>();
+        services.AddScoped<IPaymentMethodRegistry, PaymentMethodRegistry>();
+        services.AddScoped<IPaymentService, PaymentService>();
+        services.AddScoped<IWalletService, WalletService>();
+        services.AddScoped<IPaymentMethodAdminService, PaymentMethodAdminService>();
+        services.AddScoped<ISessionClaimService, SessionClaimService>();
         services.AddValidatorsFromAssemblyContaining<CategoryService>();
         return services;
     }

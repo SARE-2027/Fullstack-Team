@@ -1,3 +1,4 @@
+using Microsoft.EntityFrameworkCore;
 using SARE.Api.Hubs;
 using SARE.Infrastructure.Persistence;
 
@@ -9,7 +10,7 @@ public static class ApplicationBuilderExtensions
     {
         app.UseExceptionHandler();
         app.UseStatusCodePages();
-        if (app.Environment.IsDevelopment())
+        if (app.Configuration.GetValue<bool?>("Swagger:Enabled") ?? app.Environment.IsDevelopment())
         {
             app.UseSwagger();
             app.UseSwaggerUI();
@@ -24,14 +25,44 @@ public static class ApplicationBuilderExtensions
         app.MapHub<CartHub>("/hubs/cart");
 
         app.MapGet("/", () => "SARE API is running!");
+        app.MapGet("/health", () => Results.Ok(new { status = "healthy" }));
 
         return app;
     }
 
     public static async Task SeedDatabaseAsync(this WebApplication app)
     {
-        if (!(app.Configuration.GetValue<bool?>("Database:SeedOnStartup") ?? app.Environment.IsDevelopment())) return;
+        var applyMigrations = app.Configuration.GetValue<bool>("Database:ApplyMigrationsOnStartup");
+        var seedOnStartup = app.Configuration.GetValue<bool?>("Database:SeedOnStartup") ?? app.Environment.IsDevelopment();
+
+        if (!applyMigrations && !seedOnStartup) return;
+
         using var scope = app.Services.CreateScope();
+        var logger = scope.ServiceProvider.GetRequiredService<ILoggerFactory>().CreateLogger("DatabaseInitializer");
+
+        if (applyMigrations)
+        {
+            var dbContext = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            const int maxAttempts = 5;
+            for (var attempt = 1; attempt <= maxAttempts; attempt++)
+            {
+                try
+                {
+                    logger.LogInformation("Applying database migrations (attempt {Attempt}/{MaxAttempts})...", attempt, maxAttempts);
+                    await dbContext.Database.MigrateAsync();
+                    logger.LogInformation("Database migrations applied successfully.");
+                    break;
+                }
+                catch (Exception ex) when (attempt < maxAttempts)
+                {
+                    logger.LogWarning(ex, "Database migration attempt {Attempt} failed; retrying in 2s...", attempt);
+                    await Task.Delay(TimeSpan.FromSeconds(2));
+                }
+            }
+        }
+
+        if (!seedOnStartup) return;
+
         try
         {
             var initializer = scope.ServiceProvider.GetRequiredService<DbInitializer>();
@@ -39,7 +70,6 @@ public static class ApplicationBuilderExtensions
         }
         catch (Exception ex)
         {
-            var logger = scope.ServiceProvider.GetRequiredService<ILoggerFactory>().CreateLogger("DatabaseInitializer");
             logger.LogWarning(ex, "Could not run database initializer on startup. Make sure the database exists and migrations are applied.");
         }
     }

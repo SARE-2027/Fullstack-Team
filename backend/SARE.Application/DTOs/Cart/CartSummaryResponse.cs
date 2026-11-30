@@ -1,4 +1,5 @@
 using System.Globalization;
+using SARE.Application.DTOs.Payments;
 using SARE.Domain.Enums;
 
 namespace SARE.Application.DTOs.Cart;
@@ -43,4 +44,6 @@ public record CartSummaryResponse(
     public bool CanCheckout => Status == "open" && BasketState == BasketState.Verified
         && PendingWeightG == 0 && ExpectedBasketWeightG.HasValue && PendingMovements.Count == 0
         && Items.All(item => !item.RemovalRequestedAt.HasValue);
+    public SessionPaymentSummaryDto? ActivePayment { get; init; }
+    public SessionPaymentSummaryDto? LastPayment { get; init; }
 }

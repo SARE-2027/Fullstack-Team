@@ -2,7 +2,10 @@ using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using SARE.Application.Common;
 using SARE.Application.Common.Interfaces;
+using SARE.Application.Common.Interfaces.Payments;
+using SARE.Infrastructure.Payments;
 using SARE.Infrastructure.Persistence;
 using SARE.Infrastructure.Persistence.Repositories;
 using SARE.Infrastructure.Storage;
@@ -48,6 +51,32 @@ public static class DependencyInjection
                 && decimal.Round(x.DefaultWeightTolerancePercent, 2) == x.DefaultWeightTolerancePercent,
                 "Invalid movement thresholds.").ValidateOnStart();
         services.AddScoped<IUserRepository, UserRepository>();
+        services.AddScoped<IPaymentRepository, PaymentRepository>();
+        services.AddScoped<IWalletRepository, WalletRepository>();
+        services.AddSingleton<ITransferNotificationParser, TransferNotificationParser>();
+        services.AddOptions<PaymentOptions>()
+            .Bind(configuration.GetSection(PaymentOptions.SectionName))
+            .PostConfigure(opts =>
+            {
+                if (string.IsNullOrWhiteSpace(opts.ClaimSigningSecret))
+                    opts.ClaimSigningSecret = configuration["Jwt:SecretKey"] ?? string.Empty;
+                if (string.IsNullOrWhiteSpace(opts.DefaultCurrency))
+                    opts.DefaultCurrency = "EGP";
+                opts.DefaultCurrency = opts.DefaultCurrency.Trim().ToUpperInvariant();
+            })
+            .Validate(opts => opts.DefaultCurrency.Length == 3
+                && opts.DefaultExpirationSeconds is >= 30 and <= 86400
+                && opts.ClaimCodeExpirationSeconds is >= 30 and <= 3600,
+                "Invalid payment configuration.")
+            .ValidateOnStart();
+
+        // Register built-in pluggable payment handlers. Adding a new provider is a single line here.
+        services.AddPaymentMethod<CashierPaymentHandler>();
+        services.AddPaymentMethod<WalletPaymentHandler>();
+        services.AddPaymentMethod<VodafoneCashPaymentHandler>();
+        services.AddPaymentMethod<InstaPayPaymentHandler>();
+        services.AddPaymentMethod<MockPaymentHandler>();
+
         services.AddScoped<IUnitOfWork, UnitOfWork>();
         services.AddScoped<DbInitializer>();
 

@@ -5,6 +5,7 @@ using SARE.Application.DTOs.Cart;
 using SARE.Domain.Cart;
 using SARE.Domain.Enums;
 using SARE.Application.Services;
+using SARE.Application.Services.Payments;
 
 namespace SARE.Infrastructure.Persistence.Repositories;
 
@@ -64,10 +65,16 @@ public class SessionRepository(AppDbContext db) : ISessionRepository
                 Pending = db.CartMovements.Where(movement => movement.SessionId == session.Id
                     && movement.Status == CartMovementStatus.NeedsConfirmation)
                     .OrderBy(movement => movement.Sequence)
-                    .Select(movement => new { Movement = movement, Details = movement.Items.OrderBy(item => item.Position).ToList() }).ToList()
+                    .Select(movement => new { Movement = movement, Details = movement.Items.OrderBy(item => item.Position).ToList() }).ToList(),
+                LatestPayment = db.PaymentTransactions
+                    .Where(payment => payment.SessionId == session.Id)
+                    .OrderByDescending(payment => payment.CreatedAtUtc)
+                    .ThenByDescending(payment => payment.Id)
+                    .FirstOrDefault()
             }
         ).ToListAsync(ct);
 
+        var now = DateTime.UtcNow;
         return rows.Select(row =>
         {
             var items = row.Items.Select(entry => new SessionItemDto(entry.Unit.Id, entry.Unit.VariantId,
@@ -79,6 +86,11 @@ public class SessionRepository(AppDbContext db) : ISessionRepository
             }).ToList();
             foreach (var entry in row.Pending) entry.Movement.Items = entry.Details;
             var head = CartExitQueue.First(row.Pending.Select(entry => entry.Movement));
+            var lastPayment = row.LatestPayment is null ? null : PaymentService.ToSessionSummaryDto(row.LatestPayment);
+            var activePayment = row.LatestPayment is { Status: PaymentStatus.Pending } pendingTx
+                && (!pendingTx.ExpiresAtUtc.HasValue || pendingTx.ExpiresAtUtc.Value > now)
+                ? lastPayment
+                : null;
             return new CartSummaryResponse(
                 SessionId: row.Session.Id,
                 CartId: row.Session.CartId,
@@ -105,8 +117,11 @@ public class SessionRepository(AppDbContext db) : ISessionRepository
                     : CartExitQueue.Find(row.Items.Select(entry => entry.Unit), head,
                         row.Pending.Select(entry => entry.Movement)).Choices,
                 PendingMovements = row.Pending.Select(entry => CartMovementService.ToResponse(entry.Movement)).ToList(),
+                ActivePayment = activePayment,
+                LastPayment = lastPayment,
                 CloseReason = row.Session.CloseReason switch
                 {
+                    SARE.Domain.Enums.CloseReason.Paid => "paid",
                     SARE.Domain.Enums.CloseReason.StaffClosed => "staff_closed",
                     SARE.Domain.Enums.CloseReason.Abandoned => "abandoned",
                     _ => null
