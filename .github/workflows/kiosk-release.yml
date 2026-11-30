@@ -1,0 +1,356 @@
+name: SARE Kiosk Release
+
+on:
+  push:
+    tags:
+      - 'kiosk-v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Release version (e.g. 1.0.0). Leave blank to use pubspec.yaml version.'
+        required: false
+        type: string
+        default: ''
+      prerelease:
+        description: 'Mark GitHub Release as Pre-release'
+        required: false
+        type: boolean
+        default: false
+      build_rpi_arm64:
+        description: 'Also build Linux ARM64 bundle for Raspberry Pi 5 (requires ARM64 runner)'
+        required: false
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: kiosk-release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  KIOSK_DIR: frontend/sare_kiosk
+
+jobs:
+  prepare:
+    name: Resolve Release Metadata
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      numeric_version: ${{ steps.meta.outputs.numeric_version }}
+      tag_name: ${{ steps.meta.outputs.tag_name }}
+      prerelease: ${{ steps.meta.outputs.prerelease }}
+      build_rpi_arm64: ${{ steps.meta.outputs.build_rpi_arm64 }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Compute version and release flags
+        id: meta
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" = "push" ]; then
+            TAG="${GITHUB_REF_NAME}"
+            VERSION="${TAG#kiosk-v}"
+            BUILD_RPI="true"
+            IS_PRE="false"
+          else
+            INPUT_VER="${{ inputs.version }}"
+            if [ -n "$INPUT_VER" ]; then
+              VERSION="${INPUT_VER#kiosk-v}"
+              VERSION="${VERSION#v}"
+            else
+              RAW_VER="$(grep -E '^version:' "${KIOSK_DIR}/pubspec.yaml" | head -n1 | awk '{print $2}' | tr -d '\r')"
+              VERSION="${RAW_VER%%+*}"
+            fi
+            TAG="kiosk-v${VERSION}"
+            BUILD_RPI="${{ inputs.build_rpi_arm64 }}"
+            IS_PRE="${{ inputs.prerelease }}"
+          fi
+
+          if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::Invalid version '${VERSION}'. Expected semantic version like 1.0.0 or 1.0.0-beta.1."
+            exit 1
+          fi
+
+          NUMERIC_VERSION="${VERSION%%-*}"
+          if [[ "$VERSION" == *-* ]]; then
+            IS_PRE="true"
+          fi
+
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "numeric_version=${NUMERIC_VERSION}" >> "$GITHUB_OUTPUT"
+          echo "tag_name=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "prerelease=${IS_PRE}" >> "$GITHUB_OUTPUT"
+          echo "build_rpi_arm64=${BUILD_RPI}" >> "$GITHUB_OUTPUT"
+
+  verify:
+    name: Analyze & Test Kiosk
+    needs: prepare
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Flutter (stable)
+        uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+          cache: true
+
+      - name: Install dependencies & generate localizations
+        working-directory: ${{ env.KIOSK_DIR }}
+        run: |
+          flutter pub get
+          flutter gen-l10n
+
+      - name: Run flutter analyze
+        working-directory: ${{ env.KIOSK_DIR }}
+        run: flutter analyze --no-fatal-infos
+
+      - name: Run flutter test
+        working-directory: ${{ env.KIOSK_DIR }}
+        run: flutter test
+
+  build-windows:
+    name: Build Windows x64 (Portable ZIP + Setup EXE)
+    needs: [prepare, verify]
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Flutter (stable)
+        uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+          cache: true
+
+      - name: Enable Windows desktop & build release
+        working-directory: ${{ env.KIOSK_DIR }}
+        shell: pwsh
+        run: |
+          flutter config --enable-windows-desktop
+          flutter pub get
+          flutter gen-l10n
+          flutter build windows --release --build-name="${{ needs.prepare.outputs.numeric_version }}"
+
+      - name: Package Portable ZIP and Inno Setup Installer
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $version = "${{ needs.prepare.outputs.version }}"
+          $numericVersion = "${{ needs.prepare.outputs.numeric_version }}"
+          $kioskRoot = (Resolve-Path "${{ env.KIOSK_DIR }}").Path
+          $releaseDir = Join-Path $kioskRoot "build\windows\x64\runner\Release"
+          $distDir = Join-Path $kioskRoot "dist"
+          New-Item -ItemType Directory -Force -Path $distDir | Out-Null
+
+          Copy-Item (Join-Path $kioskRoot "packaging\README-WINDOWS.txt") (Join-Path $releaseDir "README-WINDOWS.txt") -Force
+
+          # 1. Portable ZIP
+          $zipPath = Join-Path $distDir "sare_kiosk-v$version-windows-x64-portable.zip"
+          Compress-Archive -Path "$releaseDir\*" -DestinationPath $zipPath -Force
+
+          # 2. Windows Installer (.exe) via Inno Setup
+          $isccCmd = Get-Command iscc -ErrorAction SilentlyContinue
+          $iscc = if ($isccCmd) { $isccCmd.Source } else { $null }
+          if (-not $iscc) {
+            $candidates = @(
+              "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
+              "$env:ProgramFiles\Inno Setup 6\ISCC.exe",
+              "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe"
+            )
+            $iscc = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+          }
+          if (-not $iscc) {
+            choco install innosetup -y --no-progress
+            $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          }
+
+          $issScript = Join-Path $kioskRoot "packaging\windows\sare_kiosk.iss"
+          $iconPath = Join-Path $kioskRoot "windows\runner\resources\app_icon.ico"
+          & $iscc `
+            "/DMyAppVersion=$numericVersion" `
+            "/DBuildOutputDir=$releaseDir" `
+            "/DIconPath=$iconPath" `
+            "/DOutputDir=$distDir" `
+            "/DOutputBaseFilename=sare_kiosk-v$version-windows-x64-setup" `
+            "$issScript"
+
+          if ($LASTEXITCODE -ne 0) {
+            throw "Inno Setup compiler failed with exit code $LASTEXITCODE"
+          }
+
+          Get-ChildItem $distDir | Format-Table Name, Length
+
+      - name: Upload Windows artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-x64-packages
+          path: ${{ env.KIOSK_DIR }}/dist/*
+          if-no-files-found: error
+
+  build-linux-x64:
+    name: Build Linux x64 (tar.gz)
+    needs: [prepare, verify]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Linux desktop build dependencies
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev
+
+      - name: Setup Flutter (stable)
+        uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+          cache: true
+
+      - name: Enable Linux desktop & build release
+        working-directory: ${{ env.KIOSK_DIR }}
+        run: |
+          flutter config --enable-linux-desktop
+          flutter pub get
+          flutter gen-l10n
+          flutter build linux --release --build-name="${{ needs.prepare.outputs.numeric_version }}"
+
+      - name: Package Linux x64 tar.gz
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION="${{ needs.prepare.outputs.version }}"
+          BUNDLE_NAME="sare_kiosk-v${VERSION}-linux-x64"
+          STAGE_DIR="${RUNNER_TEMP}/${BUNDLE_NAME}"
+          DIST_DIR="${KIOSK_DIR}/dist"
+
+          rm -rf "$STAGE_DIR"
+          mkdir -p "$STAGE_DIR" "$DIST_DIR"
+          cp -r "${KIOSK_DIR}/build/linux/x64/release/bundle/." "$STAGE_DIR/"
+          cp "${KIOSK_DIR}/packaging/linux/run-kiosk.sh" "$STAGE_DIR/run-kiosk.sh"
+          cp "${KIOSK_DIR}/packaging/README-LINUX.txt" "$STAGE_DIR/README-LINUX.txt"
+          sed -i 's/\r$//' "$STAGE_DIR/run-kiosk.sh"
+          chmod +x "$STAGE_DIR/sare_kiosk" "$STAGE_DIR/run-kiosk.sh"
+
+          tar -C "${RUNNER_TEMP}" -czf "${DIST_DIR}/${BUNDLE_NAME}.tar.gz" "${BUNDLE_NAME}"
+          ls -lh "${DIST_DIR}"
+
+      - name: Upload Linux x64 artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-x64-package
+          path: ${{ env.KIOSK_DIR }}/dist/*.tar.gz
+          if-no-files-found: error
+
+  build-linux-arm64:
+    name: Build Linux ARM64 for Raspberry Pi 5 (tar.gz)
+    needs: [prepare, verify]
+    if: ${{ needs.prepare.outputs.build_rpi_arm64 == 'true' }}
+    runs-on: ubuntu-24.04-arm
+    continue-on-error: true
+    timeout-minutes: 40
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Linux ARM64 desktop build dependencies
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev curl git unzip xz-utils
+
+      # Flutter does not publish prebuilt linux-arm64 tarballs; cloning stable bootstraps ARM64 natively.
+      - name: Install Flutter SDK (stable) natively on ARM64
+        run: |
+          git clone --branch stable --depth 1 https://github.com/flutter/flutter.git "$HOME/flutter"
+          echo "$HOME/flutter/bin" >> "$GITHUB_PATH"
+
+      - name: Enable Linux desktop & build ARM64 release
+        working-directory: ${{ env.KIOSK_DIR }}
+        run: |
+          flutter config --enable-linux-desktop
+          flutter --version
+          flutter pub get
+          flutter gen-l10n
+          flutter build linux --release --build-name="${{ needs.prepare.outputs.numeric_version }}"
+
+      - name: Package Linux ARM64 tar.gz
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION="${{ needs.prepare.outputs.version }}"
+          BUNDLE_NAME="sare_kiosk-v${VERSION}-linux-arm64-rpi"
+          STAGE_DIR="${RUNNER_TEMP}/${BUNDLE_NAME}"
+          DIST_DIR="${KIOSK_DIR}/dist"
+
+          rm -rf "$STAGE_DIR"
+          mkdir -p "$STAGE_DIR" "$DIST_DIR"
+          cp -r "${KIOSK_DIR}/build/linux/arm64/release/bundle/." "$STAGE_DIR/"
+          cp "${KIOSK_DIR}/packaging/linux/run-kiosk.sh" "$STAGE_DIR/run-kiosk.sh"
+          cp "${KIOSK_DIR}/packaging/README-LINUX.txt" "$STAGE_DIR/README-LINUX.txt"
+          sed -i 's/\r$//' "$STAGE_DIR/run-kiosk.sh"
+          chmod +x "$STAGE_DIR/sare_kiosk" "$STAGE_DIR/run-kiosk.sh"
+
+          tar -C "${RUNNER_TEMP}" -czf "${DIST_DIR}/${BUNDLE_NAME}.tar.gz" "${BUNDLE_NAME}"
+          ls -lh "${DIST_DIR}"
+
+      - name: Upload Linux ARM64 artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-arm64-rpi-package
+          path: ${{ env.KIOSK_DIR }}/dist/*.tar.gz
+          if-no-files-found: error
+
+  release:
+    name: Publish GitHub Release
+    needs: [prepare, verify, build-windows, build-linux-x64, build-linux-arm64]
+    if: ${{ always() && !cancelled() && needs.prepare.result == 'success' && needs.verify.result == 'success' && needs.build-windows.result == 'success' && needs.build-linux-x64.result == 'success' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all release artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Generate SHA256SUMS and Release Notes
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd release-assets
+          sha256sum * > ../SHA256SUMS.txt
+          mv ../SHA256SUMS.txt ./SHA256SUMS.txt
+          ls -lh
+
+          cat << 'EOF' > ../release-notes.md
+          ## SARE Smart Kiosk — Downloads
+
+          | Platform | Package | How to run |
+          |---|---|---|
+          | **Windows x64 (Installer)** | `*-windows-x64-setup.exe` | Run installer (no admin required) and launch **SARE Smart Kiosk** |
+          | **Windows x64 (Portable)** | `*-windows-x64-portable.zip` | Extract ZIP and double-click `sare_kiosk.exe` |
+          | **Linux x64 (PC / Laptop)** | `*-linux-x64.tar.gz` | Extract (`tar -xzf ...`) and run `./run-kiosk.sh` |
+          | **Linux ARM64 (Raspberry Pi 5)** | `*-linux-arm64-rpi.tar.gz` | Extract on Raspberry Pi and run `./run-kiosk.sh` *(included when ARM64 runner is available)* |
+
+          ### Connecting to SARE Backend (Optional — works offline too)
+          ```bash
+          ./sare_kiosk --api-url=http://<backend-host>:5111 --cart-id=CART_01 --cart-number=01
+          ```
+          Verify downloads using `SHA256SUMS.txt`.
+          EOF
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ needs.prepare.outputs.tag_name }}
+          target_commitish: ${{ github.sha }}
+          name: SARE Smart Kiosk v${{ needs.prepare.outputs.version }}
+          body_path: release-notes.md
+          prerelease: ${{ needs.prepare.outputs.prerelease == 'true' }}
+          make_latest: ${{ needs.prepare.outputs.prerelease != 'true' }}
+          generate_release_notes: true
+          files: release-assets/*
