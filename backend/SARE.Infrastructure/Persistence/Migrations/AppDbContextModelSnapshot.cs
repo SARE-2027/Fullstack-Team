@@ -856,12 +856,101 @@ namespace SARE.Infrastructure.Persistence.Migrations
                         });
                 });
 
-            modelBuilder.Entity("SARE.Domain.Cart.ShelfEvent", b =>
+            modelBuilder.Entity("SARE.Domain.Cart.Shelf", b =>
+                {
+                    b.Property<string>("Id")
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)")
+                        .HasColumnName("id");
+
+                    b.Property<short?>("BatteryPct")
+                        .HasColumnType("smallint")
+                        .HasColumnName("battery_pct");
+
+                    b.Property<int>("CurrentWeightG")
+                        .HasColumnType("integer")
+                        .HasColumnName("current_weight_g");
+
+                    b.Property<int>("EstimatedQuantity")
+                        .HasColumnType("integer")
+                        .HasColumnName("estimated_quantity");
+
+                    b.Property<string>("Label")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("label");
+
+                    b.Property<int>("LastMovementSequence")
+                        .HasColumnType("integer")
+                        .HasColumnName("last_movement_sequence");
+
+                    b.Property<DateTime?>("LastSeenAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("last_seen_at");
+
+                    b.Property<bool>("LowBatteryAlertActive")
+                        .HasColumnType("boolean")
+                        .HasColumnName("low_battery_alert_active");
+
+                    b.Property<bool>("LowStockAlertActive")
+                        .HasColumnType("boolean")
+                        .HasColumnName("low_stock_alert_active");
+
+                    b.Property<int>("LowStockThreshold")
+                        .HasColumnType("integer")
+                        .HasColumnName("low_stock_threshold");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("status");
+
+                    b.Property<string>("SwVersion")
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)")
+                        .HasColumnName("sw_version");
+
+                    b.Property<string>("TokenHash")
+                        .IsRequired()
+                        .HasMaxLength(256)
+                        .HasColumnType("character varying(256)")
+                        .HasColumnName("token_hash");
+
+                    b.Property<Guid?>("VariantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("variant_id");
+
+                    b.Property<uint>("Version")
+                        .IsConcurrencyToken()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("xid")
+                        .HasColumnName("xmin");
+
+                    b.HasKey("Id")
+                        .HasName("pk_shelves");
+
+                    b.HasIndex("VariantId")
+                        .HasDatabaseName("ix_shelves_variant_id");
+
+                    b.ToTable("shelves", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_shelves_battery_pct", "battery_pct IS NULL OR battery_pct BETWEEN 0 AND 100");
+
+                            t.HasCheckConstraint("ck_shelves_status", "status IN ('active', 'disabled', 'restocking')");
+
+                            t.HasCheckConstraint("ck_shelves_weights", "current_weight_g >= 0 AND estimated_quantity >= 0 AND low_stock_threshold >= 0 AND last_movement_sequence >= 0");
+                        });
+                });
+
+            modelBuilder.Entity("SARE.Domain.Cart.ShelfMovement", b =>
                 {
                     b.Property<Guid>("Id")
-                        .ValueGeneratedOnAdd()
                         .HasColumnType("uuid")
                         .HasColumnName("id");
+
+                    b.Property<Guid?>("CancelledByShelfMovementId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("cancelled_by_shelf_movement_id");
 
                     b.Property<DateTime>("CreatedAt")
                         .ValueGeneratedOnAdd()
@@ -869,13 +958,62 @@ namespace SARE.Infrastructure.Persistence.Migrations
                         .HasColumnName("created_at")
                         .HasDefaultValueSql("now()");
 
+                    b.Property<int>("EstimatedQuantityDelta")
+                        .HasColumnType("integer")
+                        .HasColumnName("estimated_quantity_delta");
+
+                    b.Property<Guid>("EventId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("event_id");
+
                     b.Property<bool>("IsMatched")
                         .HasColumnType("boolean")
                         .HasColumnName("is_matched");
 
+                    b.Property<Guid?>("MatchedCartMovementId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("matched_cart_movement_id");
+
                     b.Property<Guid?>("MatchedSessionId")
                         .HasColumnType("uuid")
                         .HasColumnName("matched_session_id");
+
+                    b.Property<string>("MovementType")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("movement_type");
+
+                    b.Property<DateTime>("OccurredAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("occurred_at_utc");
+
+                    b.Property<string>("PayloadHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("payload_hash");
+
+                    b.Property<string>("ReasonCode")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("reason_code");
+
+                    b.Property<int>("RemainingQuantity")
+                        .HasColumnType("integer")
+                        .HasColumnName("remaining_quantity");
+
+                    b.Property<string>("ResolutionStatus")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("resolution_status");
+
+                    b.Property<DateTime?>("ResolvedAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("resolved_at_utc");
+
+                    b.Property<int>("Sequence")
+                        .HasColumnType("integer")
+                        .HasColumnName("sequence");
 
                     b.Property<string>("ShelfId")
                         .IsRequired()
@@ -887,25 +1025,110 @@ namespace SARE.Infrastructure.Persistence.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("variant_id");
 
+                    b.Property<uint>("Version")
+                        .IsConcurrencyToken()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("xid")
+                        .HasColumnName("xmin");
+
+                    b.Property<int>("WeightAfterG")
+                        .HasColumnType("integer")
+                        .HasColumnName("weight_after_g");
+
+                    b.Property<int>("WeightBeforeG")
+                        .HasColumnType("integer")
+                        .HasColumnName("weight_before_g");
+
                     b.Property<int>("WeightDeltaG")
                         .HasColumnType("integer")
                         .HasColumnName("weight_delta_g");
 
                     b.HasKey("Id")
-                        .HasName("pk_shelf_events");
+                        .HasName("pk_shelf_movements");
 
-                    b.HasIndex("CreatedAt")
-                        .HasDatabaseName("ix_shelf_events_created_at");
+                    b.HasIndex("CancelledByShelfMovementId")
+                        .HasDatabaseName("ix_shelf_movements_cancelled_by_shelf_movement_id");
+
+                    b.HasIndex("EventId")
+                        .IsUnique()
+                        .HasDatabaseName("ix_shelf_movements_event_id");
+
+                    b.HasIndex("MatchedCartMovementId")
+                        .HasDatabaseName("ix_shelf_movements_matched_cart_movement_id");
 
                     b.HasIndex("MatchedSessionId")
-                        .HasDatabaseName("ix_shelf_events_matched_session_id");
+                        .HasDatabaseName("ix_shelf_movements_matched_session_id");
 
-                    b.HasIndex("VariantId")
-                        .HasDatabaseName("ix_shelf_events_variant_id");
+                    b.HasIndex("ShelfId", "CreatedAt")
+                        .HasDatabaseName("ix_shelf_movements_shelf_id_created_at");
 
-                    b.ToTable("shelf_events", null, t =>
+                    b.HasIndex("ShelfId", "Sequence")
+                        .IsUnique()
+                        .HasDatabaseName("ix_shelf_movements_shelf_id_sequence");
+
+                    b.HasIndex("VariantId", "CreatedAt")
+                        .HasDatabaseName("ix_shelf_movements_open_pickups_by_variant")
+                        .HasFilter("movement_type = 'pickup' AND resolution_status = 'pending' AND remaining_quantity > 0");
+
+                    b.HasIndex("ShelfId", "ResolutionStatus", "MovementType", "CreatedAt")
+                        .HasDatabaseName("ix_shelf_movements_open_by_shelf")
+                        .HasFilter("resolution_status IN ('pending', 'requires_attention')");
+
+                    b.ToTable("shelf_movements", null, t =>
                         {
-                            t.HasCheckConstraint("ck_shelf_events_matched_session", "NOT is_matched OR matched_session_id IS NOT NULL");
+                            t.HasCheckConstraint("ck_shelf_movements_matched_session", "NOT is_matched OR matched_session_id IS NOT NULL");
+
+                            t.HasCheckConstraint("ck_shelf_movements_resolution_status", "resolution_status IN ('pending', 'matched_to_cart', 'returned_to_shelf', 'requires_attention', 'resolved')");
+
+                            t.HasCheckConstraint("ck_shelf_movements_sequence", "sequence > 0");
+
+                            t.HasCheckConstraint("ck_shelf_movements_type", "movement_type IN ('pickup', 'return', 'restock', 'anomaly', 'foreign_object')");
+
+                            t.HasCheckConstraint("ck_shelf_movements_weights", "weight_before_g >= 0 AND weight_after_g >= 0 AND remaining_quantity >= 0");
+                        });
+                });
+
+            modelBuilder.Entity("SARE.Domain.Cart.ShelfMovementMatch", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<Guid>("CartMovementId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("cart_movement_id");
+
+                    b.Property<DateTime>("MatchedAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("matched_at_utc");
+
+                    b.Property<int>("Quantity")
+                        .HasColumnType("integer")
+                        .HasColumnName("quantity");
+
+                    b.Property<Guid>("SessionId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("session_id");
+
+                    b.Property<Guid>("ShelfMovementId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("shelf_movement_id");
+
+                    b.HasKey("Id")
+                        .HasName("pk_shelf_movement_matches");
+
+                    b.HasIndex("CartMovementId")
+                        .HasDatabaseName("ix_shelf_movement_matches_cart_movement_id");
+
+                    b.HasIndex("SessionId")
+                        .HasDatabaseName("ix_shelf_movement_matches_session_id");
+
+                    b.HasIndex("ShelfMovementId")
+                        .HasDatabaseName("ix_shelf_movement_matches_shelf_movement_id");
+
+                    b.ToTable("shelf_movement_matches", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_shelf_movement_matches_quantity", "quantity > 0");
                         });
                 });
 
@@ -1973,20 +2196,72 @@ namespace SARE.Infrastructure.Persistence.Migrations
                         .HasConstraintName("fk_session_items_product_variants_variant_id");
                 });
 
-            modelBuilder.Entity("SARE.Domain.Cart.ShelfEvent", b =>
+            modelBuilder.Entity("SARE.Domain.Cart.Shelf", b =>
                 {
+                    b.HasOne("SARE.Domain.Catalog.ProductVariant", null)
+                        .WithMany()
+                        .HasForeignKey("VariantId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("fk_shelves_product_variants_variant_id");
+                });
+
+            modelBuilder.Entity("SARE.Domain.Cart.ShelfMovement", b =>
+                {
+                    b.HasOne("SARE.Domain.Cart.ShelfMovement", null)
+                        .WithMany()
+                        .HasForeignKey("CancelledByShelfMovementId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("fk_shelf_movements_shelf_movements_cancelled_by_shelf_movement");
+
+                    b.HasOne("SARE.Domain.Cart.CartMovement", null)
+                        .WithMany()
+                        .HasForeignKey("MatchedCartMovementId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("fk_shelf_movements_cart_movements_matched_cart_movement_id");
+
                     b.HasOne("SARE.Domain.Cart.Session", null)
                         .WithMany()
                         .HasForeignKey("MatchedSessionId")
                         .OnDelete(DeleteBehavior.Restrict)
-                        .HasConstraintName("fk_shelf_events_sessions_matched_session_id");
+                        .HasConstraintName("fk_shelf_movements_sessions_matched_session_id");
+
+                    b.HasOne("SARE.Domain.Cart.Shelf", null)
+                        .WithMany()
+                        .HasForeignKey("ShelfId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_shelf_movements_shelves_shelf_id");
 
                     b.HasOne("SARE.Domain.Catalog.ProductVariant", null)
                         .WithMany()
                         .HasForeignKey("VariantId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired()
-                        .HasConstraintName("fk_shelf_events_product_variants_variant_id");
+                        .HasConstraintName("fk_shelf_movements_product_variants_variant_id");
+                });
+
+            modelBuilder.Entity("SARE.Domain.Cart.ShelfMovementMatch", b =>
+                {
+                    b.HasOne("SARE.Domain.Cart.CartMovement", null)
+                        .WithMany()
+                        .HasForeignKey("CartMovementId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_shelf_movement_matches_cart_movements_cart_movement_id");
+
+                    b.HasOne("SARE.Domain.Cart.Session", null)
+                        .WithMany()
+                        .HasForeignKey("SessionId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_shelf_movement_matches_sessions_session_id");
+
+                    b.HasOne("SARE.Domain.Cart.ShelfMovement", null)
+                        .WithMany("Matches")
+                        .HasForeignKey("ShelfMovementId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_shelf_movement_matches_shelf_movements_shelf_movement_id");
                 });
 
             modelBuilder.Entity("SARE.Domain.Catalog.Product", b =>
@@ -2145,6 +2420,11 @@ namespace SARE.Infrastructure.Persistence.Migrations
             modelBuilder.Entity("SARE.Domain.Cart.CartMovement", b =>
                 {
                     b.Navigation("Items");
+                });
+
+            modelBuilder.Entity("SARE.Domain.Cart.ShelfMovement", b =>
+                {
+                    b.Navigation("Matches");
                 });
 #pragma warning restore 612, 618
         }

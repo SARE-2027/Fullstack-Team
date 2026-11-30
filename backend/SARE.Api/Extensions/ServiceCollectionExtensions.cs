@@ -1,8 +1,11 @@
 using System.Text;
+using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Tokens;
 using Microsoft.OpenApi;
 using SARE.Api.Services;
+using SARE.Application.Common;
 using SARE.Application.Common.Interfaces;
 using SARE.Application.Common.Interfaces.Payments;
 using SARE.Infrastructure.Authentication;
@@ -22,11 +25,40 @@ public static class ServiceCollectionExtensions
         services.AddScoped<ICartNotificationService>(sp => sp.GetRequiredService<CartNotificationService>());
         services.AddScoped<IPaymentNotificationService>(sp => sp.GetRequiredService<CartNotificationService>());
         services.AddSingleton<CartRegistrationGate>();
+        services.AddScoped<IShelfNotificationService, ShelfNotificationService>();
+        services.AddSingleton<ShelfRegistrationGate>();
+        services.AddDistributedMemoryCache();
+        services.AddHostedService<ShelfCorrelationWorker>();
+        services.AddHostedService<ShelfMaintenanceBackgroundService>();
+        services.AddRateLimiter(options =>
+        {
+            options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+            options.AddPolicy("ShelfHardwareTelemetry", httpContext =>
+            {
+                var limit = httpContext.RequestServices.GetRequiredService<IOptions<ShelfOptions>>().Value.TelemetryRateLimitPerMinute;
+                if (limit <= 0)
+                    return RateLimitPartition.GetNoLimiter("disabled");
+
+                var shelfId = httpContext.Request.RouteValues["shelfId"]?.ToString() ?? "unknown";
+                var remoteIp = httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+                return RateLimitPartition.GetFixedWindowLimiter(
+                    partitionKey: $"{shelfId}:{remoteIp}",
+                    factory: _ => new FixedWindowRateLimiterOptions
+                    {
+                        PermitLimit = limit,
+                        Window = TimeSpan.FromMinutes(1),
+                        QueueLimit = 0,
+                        AutoReplenishment = true
+                    });
+            });
+        });
 
         services.AddControllers();
         services.AddProblemDetails();
         services.AddExceptionHandler<GlobalExceptionHandler>();
-        services.AddSignalR().AddHubOptions<SARE.Api.Hubs.CartHub>(options => options.MaximumReceiveMessageSize = 256 * 1024);
+        services.AddSignalR()
+            .AddHubOptions<SARE.Api.Hubs.CartHub>(options => options.MaximumReceiveMessageSize = 256 * 1024)
+            .AddHubOptions<SARE.Api.Hubs.ShelfHub>(options => options.MaximumReceiveMessageSize = 256 * 1024);
 
         services.AddCors(options =>
         {
@@ -63,7 +95,7 @@ public static class ServiceCollectionExtensions
             {
                 OnMessageReceived = context =>
                 {
-                    if (context.Request.Path.StartsWithSegments("/hubs/cart") &&
+                    if (context.Request.Path.StartsWithSegments("/hubs") &&
                         context.Request.Query.TryGetValue("access_token", out var token))
                         context.Token = token;
                     return Task.CompletedTask;

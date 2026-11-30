@@ -26,6 +26,10 @@ public static class DependencyInjection
         services.AddScoped<IWalletService, WalletService>();
         services.AddScoped<IPaymentMethodAdminService, PaymentMethodAdminService>();
         services.AddScoped<ISessionClaimService, SessionClaimService>();
+        services.AddSingleton<ShelfWeightAnalyzer>();
+        services.AddSingleton<IShelfCorrelationQueue, ShelfCorrelationChannel>();
+        services.AddScoped<IShelfService, ShelfService>();
+        services.AddScoped<IShelfCorrelationService, ShelfCorrelationService>();
         services.AddValidatorsFromAssemblyContaining<CategoryService>();
         return services;
     }

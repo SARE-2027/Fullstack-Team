@@ -111,7 +111,7 @@ public sealed class PaymentEdgeCasesAndClaimTests : IAsyncLifetime
         Assert.Equal(p1.Payment.Id, lateResult.MatchedPaymentId);
 
         _client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", _factory.CreateToken(UserRoles.Admin, subject: _adminId.ToString()));
-        var sessionState = await _client.GetFromJsonAsync<CartSummaryResponse>($"/api/sessions/{session.SessionId}");
+        var sessionState = await _client.GetFromJsonAsync<CartSummaryResponse>($"/api/v1/admin/sessions/{session.SessionId}");
         Assert.Equal("open", sessionState!.Status);
         Assert.Equal(BasketState.NeedsStaff, sessionState.BasketState);
         Assert.Equal("PAYMENT_NEEDS_REVIEW", sessionState.StaffRequestReason);
@@ -165,7 +165,7 @@ public sealed class PaymentEdgeCasesAndClaimTests : IAsyncLifetime
         Assert.Equal("matched_settled", result!.Outcome);
 
         _client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", _factory.CreateToken(UserRoles.Admin));
-        var closed = await _client.GetFromJsonAsync<CartSummaryResponse>($"/api/sessions/{session.SessionId}");
+        var closed = await _client.GetFromJsonAsync<CartSummaryResponse>($"/api/v1/admin/sessions/{session.SessionId}");
         Assert.Equal("closed", closed!.Status);
         Assert.Equal("paid", closed.CloseReason);
     }

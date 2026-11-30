@@ -33,9 +33,13 @@ public sealed class CatalogApiFactory : WebApplicationFactory<Program>
     public bool SimulateSessionWriteRace { get; set; }
     public bool SimulateSessionStartRace { get; set; }
     public bool SimulateMovementRace { get; set; }
+    public bool SimulateShelfMovementRace { get; set; }
+    public bool EnableAsyncShelfCorrelation { get; init; }
+    public int? ShelfTelemetryRateLimitPerMinute { get; init; }
     public bool UseApplicationJwt { get; init; }
     public bool EnableMockProvider { get; init; } = true;
     public string TransferInboxSecret { get; init; } = "test-transfer-inbox-secret";
+    public TimeProvider? TimeProviderOverride { get; set; }
     public string ImageRoot { get; } = Path.Combine(Path.GetTempPath(), "sare-image-tests", Guid.NewGuid().ToString("N"));
 
     public CatalogApiFactory()
@@ -56,9 +60,19 @@ public sealed class CatalogApiFactory : WebApplicationFactory<Program>
                 .AddInterceptors(new DeleteRaceInterceptor(this)));
             services.AddScoped<AppDbContext>(provider => new SqliteCatalogDbContext(
                 provider.GetRequiredService<DbContextOptions<AppDbContext>>()));
+            if (TimeProviderOverride is not null)
+            {
+                services.RemoveAll<TimeProvider>();
+                services.AddSingleton(TimeProviderOverride);
+            }
             services.RemoveAll<IProductImageStore>();
             services.AddSingleton<IProductImageStore>(provider => new LocalProductImageStore(
                 ImageRoot, provider.GetRequiredService<ILogger<LocalProductImageStore>>()));
+            services.PostConfigure<SARE.Application.Common.ShelfOptions>(options =>
+            {
+                options.UseBackgroundCorrelation = EnableAsyncShelfCorrelation;
+                options.TelemetryRateLimitPerMinute = ShelfTelemetryRateLimitPerMinute ?? 0;
+            });
 
             services.PostConfigure<SARE.Application.Common.PaymentOptions>(opts =>
             {
@@ -132,6 +146,18 @@ public sealed class CatalogApiFactory : WebApplicationFactory<Program>
                 await winningScope.ServiceProvider.GetRequiredService<ICartMovementService>()
                     .ReportAsync(receipt.SessionId, request, cancellationToken);
             }
+            var shelfMovement = eventData.Context!.ChangeTracker.Entries<SARE.Domain.Cart.ShelfMovement>()
+                .FirstOrDefault(entry => entry.State == EntityState.Added)?.Entity;
+            if (factory.SimulateShelfMovementRace && shelfMovement is not null)
+            {
+                factory.SimulateShelfMovementRace = false;
+                var request = new SARE.Application.DTOs.Shelves.ReportShelfMovementRequest(
+                    shelfMovement.EventId, shelfMovement.Sequence, shelfMovement.WeightBeforeG,
+                    shelfMovement.WeightAfterG, true, shelfMovement.OccurredAtUtc);
+                await using var winningScope = factory.Services.CreateAsyncScope();
+                await winningScope.ServiceProvider.GetRequiredService<IShelfService>()
+                    .ReportMovementAsync(shelfMovement.ShelfId, request, cancellationToken);
+            }
             var newSession = eventData.Context!.ChangeTracker.Entries<SARE.Domain.Cart.Session>()
                 .FirstOrDefault(entry => entry.State == EntityState.Added);
             if (factory.SimulateSessionStartRace && newSession is not null)
@@ -188,6 +214,11 @@ public sealed class CatalogApiFactory : WebApplicationFactory<Program>
             // SQLite has no PostgreSQL xmin; use timestamps to exercise stale-write behavior in these tests.
             modelBuilder.Entity<SARE.Domain.Cart.Cart>().Ignore("Version");
             modelBuilder.Entity<SARE.Domain.Cart.Cart>().Property(cart => cart.LastSeenAt).IsConcurrencyToken();
+            modelBuilder.Entity<SARE.Domain.Cart.Shelf>().Ignore("Version");
+            modelBuilder.Entity<SARE.Domain.Cart.Shelf>().Property(shelf => shelf.LastSeenAt).IsConcurrencyToken();
+            modelBuilder.Entity<SARE.Domain.Cart.ShelfMovement>().Ignore("Version");
+            modelBuilder.Entity<SARE.Domain.Cart.ShelfMovement>().Property(movement => movement.RemainingQuantity).IsConcurrencyToken();
+            modelBuilder.Entity<SARE.Domain.Cart.ShelfMovement>().Property(movement => movement.ResolutionStatus).IsConcurrencyToken();
             modelBuilder.Entity<SARE.Domain.Cart.Session>().Ignore("Version");
             modelBuilder.Entity<SARE.Domain.Cart.Session>().Property(session => session.LastActivityAt).IsConcurrencyToken();
             modelBuilder.Entity<SARE.Domain.Payments.PaymentTransaction>().Ignore("Version");

@@ -16,7 +16,8 @@ public sealed partial class CartMovementService(
     IProductVariantRepository variants, ISessionService sessionService,
     ICartNotificationService notifications, IValidator<CartMovementRequest> validator,
     CartMovementProcessor processor,
-    IPaymentService? paymentService = null) : ICartMovementService
+    IPaymentService? paymentService = null,
+    IShelfCorrelationService? shelfCorrelation = null) : ICartMovementService
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
@@ -280,6 +281,9 @@ public sealed partial class CartMovementService(
         var result = await ResultAsync(receipt.Id, movement, ct);
         // نرسل السيشن الكاملة فقط بعد الحفظ.
         await notifications.NotifySessionUpdatedAsync(result.Session, ct);
+        // ربط سحوبات الرف بالسلة للمتابعة فقط، بعد حفظ ونشر قرار الكارت دون تغيير الفاتورة.
+        if (shelfCorrelation is not null)
+            await shelfCorrelation.CorrelateCartMovementAsync(session.Id, movement, ct);
         return result;
     }
 
