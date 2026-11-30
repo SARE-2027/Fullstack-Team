@@ -738,7 +738,7 @@ namespace SARE.Infrastructure.Persistence.Migrations
 
                             t.HasCheckConstraint("ck_sessions_basket_weight", "basket_weight_g IS NULL OR basket_weight_g >= 0");
 
-                            t.HasCheckConstraint("ck_sessions_close_reason", "close_reason IS NULL OR close_reason IN ('staff_closed', 'abandoned')");
+                            t.HasCheckConstraint("ck_sessions_close_reason", "close_reason IS NULL OR close_reason IN ('paid', 'staff_closed', 'abandoned')");
 
                             t.HasCheckConstraint("ck_sessions_closed_at", "closed_at IS NULL OR closed_at >= started_at");
 
@@ -1125,6 +1125,492 @@ namespace SARE.Infrastructure.Persistence.Migrations
                         .HasDatabaseName("ix_variant_option_values_option_value_id");
 
                     b.ToTable("variant_option_values", (string)null);
+                });
+
+            modelBuilder.Entity("SARE.Domain.Payments.PaymentMethod", b =>
+                {
+                    b.Property<string>("Code")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("code");
+
+                    b.Property<string>("DescriptionAr")
+                        .HasMaxLength(300)
+                        .HasColumnType("character varying(300)")
+                        .HasColumnName("description_ar");
+
+                    b.Property<string>("DescriptionEn")
+                        .HasMaxLength(300)
+                        .HasColumnType("character varying(300)")
+                        .HasColumnName("description_en");
+
+                    b.Property<int>("ExpiresInSeconds")
+                        .HasColumnType("integer")
+                        .HasColumnName("expires_in_seconds");
+
+                    b.Property<string>("IconKey")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("icon_key");
+
+                    b.Property<bool>("IsEnabled")
+                        .HasColumnType("boolean")
+                        .HasColumnName("is_enabled");
+
+                    b.Property<int?>("MaxAmountMinor")
+                        .HasColumnType("integer")
+                        .HasColumnName("max_amount_minor");
+
+                    b.Property<int?>("MinAmountMinor")
+                        .HasColumnType("integer")
+                        .HasColumnName("min_amount_minor");
+
+                    b.Property<string>("NameAr")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)")
+                        .HasColumnName("name_ar");
+
+                    b.Property<string>("NameEn")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)")
+                        .HasColumnName("name_en");
+
+                    b.Property<string>("ProviderKey")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("provider_key");
+
+                    b.Property<bool>("RequiresAuthenticatedUser")
+                        .HasColumnType("boolean")
+                        .HasColumnName("requires_authenticated_user");
+
+                    b.Property<string>("SettingsJson")
+                        .HasColumnType("text")
+                        .HasColumnName("settings_json");
+
+                    b.Property<int>("SortOrder")
+                        .HasColumnType("integer")
+                        .HasColumnName("sort_order");
+
+                    b.Property<bool>("SupportsKiosk")
+                        .HasColumnType("boolean")
+                        .HasColumnName("supports_kiosk");
+
+                    b.Property<bool>("SupportsMobile")
+                        .HasColumnType("boolean")
+                        .HasColumnName("supports_mobile");
+
+                    b.Property<bool>("SupportsWalletTopUp")
+                        .HasColumnType("boolean")
+                        .HasColumnName("supports_wallet_top_up");
+
+                    b.Property<DateTime>("UpdatedAtUtc")
+                        .IsConcurrencyToken()
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at_utc");
+
+                    b.HasKey("Code")
+                        .HasName("pk_payment_methods");
+
+                    b.HasIndex("IsEnabled", "SortOrder")
+                        .HasDatabaseName("ix_payment_methods_is_enabled_sort_order");
+
+                    b.ToTable("payment_methods", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_payment_methods_bounds", "min_amount_minor IS NULL OR max_amount_minor IS NULL OR min_amount_minor <= max_amount_minor");
+
+                            t.HasCheckConstraint("ck_payment_methods_expires", "expires_in_seconds BETWEEN 30 AND 86400");
+
+                            t.HasCheckConstraint("ck_payment_methods_max_amount", "max_amount_minor IS NULL OR max_amount_minor > 0");
+
+                            t.HasCheckConstraint("ck_payment_methods_min_amount", "min_amount_minor IS NULL OR min_amount_minor >= 0");
+                        });
+                });
+
+            modelBuilder.Entity("SARE.Domain.Payments.PaymentTransaction", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<string>("ActionPayload")
+                        .HasMaxLength(2048)
+                        .HasColumnType("character varying(2048)")
+                        .HasColumnName("action_payload");
+
+                    b.Property<string>("ActionType")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("action_type");
+
+                    b.Property<int>("AmountMinor")
+                        .HasColumnType("integer")
+                        .HasColumnName("amount_minor");
+
+                    b.Property<DateTime?>("CompletedAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("completed_at_utc");
+
+                    b.Property<Guid?>("ConfirmedByUserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("confirmed_by_user_id");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at_utc");
+
+                    b.Property<string>("Currency")
+                        .IsRequired()
+                        .HasMaxLength(3)
+                        .HasColumnType("character varying(3)")
+                        .HasColumnName("currency");
+
+                    b.Property<DateTime?>("CustomerSubmittedAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("customer_submitted_at_utc");
+
+                    b.Property<DateTime?>("ExpiresAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("expires_at_utc");
+
+                    b.Property<string>("FailureCode")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("failure_code");
+
+                    b.Property<string>("FailureReason")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)")
+                        .HasColumnName("failure_reason");
+
+                    b.Property<string>("IdempotencyKey")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)")
+                        .HasColumnName("idempotency_key");
+
+                    b.Property<string>("MetadataJson")
+                        .HasColumnType("text")
+                        .HasColumnName("metadata_json");
+
+                    b.Property<string>("PaymentMethodCode")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("payment_method_code");
+
+                    b.Property<string>("ProviderKey")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("provider_key");
+
+                    b.Property<string>("ProviderTransactionId")
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)")
+                        .HasColumnName("provider_transaction_id");
+
+                    b.Property<string>("Purpose")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("purpose");
+
+                    b.Property<string>("ReceiptNumber")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("receipt_number");
+
+                    b.Property<string>("ReferenceCode")
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)")
+                        .HasColumnName("reference_code");
+
+                    b.Property<string>("ReviewNotes")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)")
+                        .HasColumnName("review_notes");
+
+                    b.Property<DateTime?>("ReviewedAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("reviewed_at_utc");
+
+                    b.Property<Guid?>("ReviewedByUserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("reviewed_by_user_id");
+
+                    b.Property<string>("SenderIdentifier")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)")
+                        .HasColumnName("sender_identifier");
+
+                    b.Property<string>("SenderReference")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)")
+                        .HasColumnName("sender_reference");
+
+                    b.Property<Guid?>("SessionId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("session_id");
+
+                    b.Property<string>("SessionVersionSnapshot")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("session_version_snapshot");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("status");
+
+                    b.Property<DateTime>("UpdatedAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at_utc");
+
+                    b.Property<Guid?>("UserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("user_id");
+
+                    b.Property<string>("VerificationSource")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("verification_source");
+
+                    b.Property<uint>("Version")
+                        .IsConcurrencyToken()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("xid")
+                        .HasColumnName("xmin");
+
+                    b.HasKey("Id")
+                        .HasName("pk_payment_transactions");
+
+                    b.HasIndex("ConfirmedByUserId")
+                        .HasDatabaseName("ix_payment_transactions_confirmed_by_user_id");
+
+                    b.HasIndex("IdempotencyKey")
+                        .IsUnique()
+                        .HasDatabaseName("ux_payment_transactions_idempotency_key");
+
+                    b.HasIndex("PaymentMethodCode")
+                        .HasDatabaseName("ix_payment_transactions_payment_method_code");
+
+                    b.HasIndex("ReferenceCode")
+                        .IsUnique()
+                        .HasDatabaseName("ux_payment_transactions_reference_code")
+                        .HasFilter("reference_code IS NOT NULL");
+
+                    b.HasIndex("ReviewedByUserId")
+                        .HasDatabaseName("ix_payment_transactions_reviewed_by_user_id");
+
+                    b.HasIndex("SessionId")
+                        .IsUnique()
+                        .HasDatabaseName("ux_payment_transactions_succeeded_session")
+                        .HasFilter("session_id IS NOT NULL AND status = 'succeeded'");
+
+                    b.HasIndex("UserId")
+                        .HasDatabaseName("ix_payment_transactions_user_id");
+
+                    b.HasIndex("Status", "CreatedAtUtc")
+                        .HasDatabaseName("ix_payment_transactions_status_created_at_utc");
+
+                    b.HasIndex("ProviderKey", "Status", "AmountMinor")
+                        .HasDatabaseName("ix_payment_transactions_provider_key_status_amount_minor");
+
+                    b.ToTable("payment_transactions", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_payment_transactions_action_type", "action_type IN ('none','qr_url','cashier_code','transfer_instructions')");
+
+                            t.HasCheckConstraint("ck_payment_transactions_amount", "amount_minor > 0");
+
+                            t.HasCheckConstraint("ck_payment_transactions_purpose", "purpose IN ('session_checkout','wallet_top_up')");
+
+                            t.HasCheckConstraint("ck_payment_transactions_status", "status IN ('pending','succeeded','failed','cancelled','expired','needs_review','refunded')");
+
+                            t.HasCheckConstraint("ck_payment_transactions_verification", "verification_source IN ('none','instant','cashier_manual','transfer_auto_match','webhook','mock_simulation')");
+                        });
+                });
+
+            modelBuilder.Entity("SARE.Domain.Payments.PaymentWebhookEvent", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<string>("EventType")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("event_type");
+
+                    b.Property<string>("ExternalEventId")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)")
+                        .HasColumnName("external_event_id");
+
+                    b.Property<string>("PayloadJson")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("payload_json");
+
+                    b.Property<Guid?>("PaymentTransactionId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("payment_transaction_id");
+
+                    b.Property<DateTime?>("ProcessedAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("processed_at_utc");
+
+                    b.Property<string>("ProcessingOutcome")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("processing_outcome");
+
+                    b.Property<string>("ProviderKey")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("provider_key");
+
+                    b.Property<DateTime>("ReceivedAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("received_at_utc");
+
+                    b.Property<bool>("SignatureValid")
+                        .HasColumnType("boolean")
+                        .HasColumnName("signature_valid");
+
+                    b.HasKey("Id")
+                        .HasName("pk_payment_webhook_events");
+
+                    b.HasIndex("PaymentTransactionId")
+                        .HasDatabaseName("ix_payment_webhook_events_payment_transaction_id");
+
+                    b.HasIndex("ProviderKey", "ExternalEventId")
+                        .IsUnique()
+                        .HasDatabaseName("ux_payment_webhook_events_provider_event");
+
+                    b.ToTable("payment_webhook_events", (string)null);
+                });
+
+            modelBuilder.Entity("SARE.Domain.Payments.UserWallet", b =>
+                {
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("user_id");
+
+                    b.Property<long>("BalanceMinor")
+                        .HasColumnType("bigint")
+                        .HasColumnName("balance_minor");
+
+                    b.Property<string>("Currency")
+                        .IsRequired()
+                        .HasMaxLength(3)
+                        .HasColumnType("character varying(3)")
+                        .HasColumnName("currency");
+
+                    b.Property<DateTime>("UpdatedAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at_utc");
+
+                    b.Property<uint>("Version")
+                        .IsConcurrencyToken()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("xid")
+                        .HasColumnName("xmin");
+
+                    b.HasKey("UserId")
+                        .HasName("pk_user_wallets");
+
+                    b.ToTable("user_wallets", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_user_wallets_balance", "balance_minor >= 0");
+                        });
+                });
+
+            modelBuilder.Entity("SARE.Domain.Payments.WalletLedgerEntry", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<long>("AmountDeltaMinor")
+                        .HasColumnType("bigint")
+                        .HasColumnName("amount_delta_minor");
+
+                    b.Property<long>("BalanceAfterMinor")
+                        .HasColumnType("bigint")
+                        .HasColumnName("balance_after_minor");
+
+                    b.Property<long>("BalanceBeforeMinor")
+                        .HasColumnType("bigint")
+                        .HasColumnName("balance_before_minor");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at_utc");
+
+                    b.Property<string>("EntryType")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("entry_type");
+
+                    b.Property<string>("IdempotencyKey")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)")
+                        .HasColumnName("idempotency_key");
+
+                    b.Property<string>("Notes")
+                        .HasMaxLength(300)
+                        .HasColumnType("character varying(300)")
+                        .HasColumnName("notes");
+
+                    b.Property<Guid?>("PaymentTransactionId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("payment_transaction_id");
+
+                    b.Property<Guid?>("PerformedByUserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("performed_by_user_id");
+
+                    b.Property<Guid?>("SessionId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("session_id");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("user_id");
+
+                    b.HasKey("Id")
+                        .HasName("pk_wallet_ledger_entries");
+
+                    b.HasIndex("IdempotencyKey")
+                        .IsUnique()
+                        .HasDatabaseName("ux_wallet_ledger_entries_idempotency_key");
+
+                    b.HasIndex("PaymentTransactionId")
+                        .HasDatabaseName("ix_wallet_ledger_entries_payment_transaction_id");
+
+                    b.HasIndex("PerformedByUserId")
+                        .HasDatabaseName("ix_wallet_ledger_entries_performed_by_user_id");
+
+                    b.HasIndex("SessionId")
+                        .HasDatabaseName("ix_wallet_ledger_entries_session_id");
+
+                    b.HasIndex("UserId", "CreatedAtUtc")
+                        .HasDatabaseName("ix_wallet_ledger_entries_user_id_created_at_utc");
+
+                    b.ToTable("wallet_ledger_entries", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_wallet_ledger_balances", "balance_before_minor >= 0 AND balance_after_minor >= 0");
+
+                            t.HasCheckConstraint("ck_wallet_ledger_entry_type", "entry_type IN ('top_up_cash','top_up_transfer','session_payment','refund','adjustment')");
+                        });
                 });
 
             modelBuilder.Entity("SARE.Domain.Users.RefreshToken", b =>
@@ -1558,6 +2044,87 @@ namespace SARE.Infrastructure.Persistence.Migrations
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired()
                         .HasConstraintName("fk_variant_option_values_product_variants_variant_id");
+                });
+
+            modelBuilder.Entity("SARE.Domain.Payments.PaymentTransaction", b =>
+                {
+                    b.HasOne("SARE.Domain.Users.User", null)
+                        .WithMany()
+                        .HasForeignKey("ConfirmedByUserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("fk_payment_transactions_users_confirmed_by_user_id");
+
+                    b.HasOne("SARE.Domain.Payments.PaymentMethod", null)
+                        .WithMany()
+                        .HasForeignKey("PaymentMethodCode")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_payment_transactions_payment_methods_payment_method_code");
+
+                    b.HasOne("SARE.Domain.Users.User", null)
+                        .WithMany()
+                        .HasForeignKey("ReviewedByUserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("fk_payment_transactions_users_reviewed_by_user_id");
+
+                    b.HasOne("SARE.Domain.Cart.Session", null)
+                        .WithMany()
+                        .HasForeignKey("SessionId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("fk_payment_transactions_sessions_session_id");
+
+                    b.HasOne("SARE.Domain.Users.User", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("fk_payment_transactions_users_user_id");
+                });
+
+            modelBuilder.Entity("SARE.Domain.Payments.PaymentWebhookEvent", b =>
+                {
+                    b.HasOne("SARE.Domain.Payments.PaymentTransaction", null)
+                        .WithMany()
+                        .HasForeignKey("PaymentTransactionId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("fk_payment_webhook_events_payment_transactions_payment_transac");
+                });
+
+            modelBuilder.Entity("SARE.Domain.Payments.UserWallet", b =>
+                {
+                    b.HasOne("SARE.Domain.Users.User", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_user_wallets_users_user_id");
+                });
+
+            modelBuilder.Entity("SARE.Domain.Payments.WalletLedgerEntry", b =>
+                {
+                    b.HasOne("SARE.Domain.Payments.PaymentTransaction", null)
+                        .WithMany()
+                        .HasForeignKey("PaymentTransactionId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("fk_wallet_ledger_entries_payment_transactions_payment_transact");
+
+                    b.HasOne("SARE.Domain.Users.User", null)
+                        .WithMany()
+                        .HasForeignKey("PerformedByUserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("fk_wallet_ledger_entries_users_performed_by_user_id");
+
+                    b.HasOne("SARE.Domain.Cart.Session", null)
+                        .WithMany()
+                        .HasForeignKey("SessionId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("fk_wallet_ledger_entries_sessions_session_id");
+
+                    b.HasOne("SARE.Domain.Users.User", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_wallet_ledger_entries_users_user_id");
                 });
 
             modelBuilder.Entity("SARE.Domain.Users.RefreshToken", b =>

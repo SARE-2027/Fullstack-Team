@@ -2,13 +2,15 @@ using Microsoft.AspNetCore.SignalR;
 using Microsoft.Extensions.Logging;
 using SARE.Api.Hubs;
 using SARE.Application.Common.Interfaces;
+using SARE.Application.Common.Interfaces.Payments;
 using SARE.Application.DTOs.Cart;
+using SARE.Application.DTOs.Payments;
 
 namespace SARE.Api.Services;
 
 public class CartNotificationService(
     IHubContext<CartHub> hubContext,
-    ILogger<CartNotificationService> logger) : ICartNotificationService
+    ILogger<CartNotificationService> logger) : ICartNotificationService, IPaymentNotificationService
 {
     public async Task NotifySessionUpdatedAsync(CartSummaryResponse session, CancellationToken ct = default)
     {
@@ -26,6 +28,12 @@ public class CartNotificationService(
 
     public Task NotifyCheckoutSuccessAsync(string cartId, Guid sessionId, int totalPaidMinor, string receiptHash) =>
         SendAsync($"cart_{cartId}", "CheckoutSuccess", new { cartId, sessionId, totalPaidMinor, receiptHash, timestamp = DateTime.UtcNow });
+
+    public Task NotifyCashierPaymentUpdatedAsync(CashierQueueItemResponse item, CancellationToken ct = default) =>
+        SendAsync(CartHub.CashierQueueGroup, "CashierPaymentUpdated", item, ct);
+
+    public Task NotifyTransferInboxAlertAsync(TransferInboxAlertDto alert, CancellationToken ct = default) =>
+        SendAsync(CartHub.CashierQueueGroup, "TransferNotificationReceived", alert, ct);
 
     private async Task SendAsync(string group, string eventName, object payload, CancellationToken ct = default)
     {

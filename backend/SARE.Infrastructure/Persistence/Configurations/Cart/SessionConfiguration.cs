@@ -14,7 +14,7 @@ public sealed class SessionConfiguration : IEntityTypeConfiguration<Session>
         builder.ToTable(table =>
         {
             table.HasCheckConstraint("ck_sessions_status", "status IN ('open', 'closed', 'abandoned')");
-            table.HasCheckConstraint("ck_sessions_close_reason", "close_reason IS NULL OR close_reason IN ('staff_closed', 'abandoned')");
+            table.HasCheckConstraint("ck_sessions_close_reason", "close_reason IS NULL OR close_reason IN ('paid', 'staff_closed', 'abandoned')");
             table.HasCheckConstraint("ck_sessions_total_minor", "total_minor >= 0");
             table.HasCheckConstraint("ck_sessions_closed_at", "closed_at IS NULL OR closed_at >= started_at");
             table.HasCheckConstraint("ck_sessions_movement_sequence", "last_movement_sequence >= 0");

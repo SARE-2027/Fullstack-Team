@@ -34,6 +34,8 @@ public sealed class CatalogApiFactory : WebApplicationFactory<Program>
     public bool SimulateSessionStartRace { get; set; }
     public bool SimulateMovementRace { get; set; }
     public bool UseApplicationJwt { get; init; }
+    public bool EnableMockProvider { get; init; } = true;
+    public string TransferInboxSecret { get; init; } = "test-transfer-inbox-secret";
     public string ImageRoot { get; } = Path.Combine(Path.GetTempPath(), "sare-image-tests", Guid.NewGuid().ToString("N"));
 
     public CatalogApiFactory()
@@ -57,6 +59,12 @@ public sealed class CatalogApiFactory : WebApplicationFactory<Program>
             services.RemoveAll<IProductImageStore>();
             services.AddSingleton<IProductImageStore>(provider => new LocalProductImageStore(
                 ImageRoot, provider.GetRequiredService<ILogger<LocalProductImageStore>>()));
+
+            services.PostConfigure<SARE.Application.Common.PaymentOptions>(opts =>
+            {
+                opts.EnableMockProvider = EnableMockProvider;
+                opts.TransferInboxSecret = TransferInboxSecret;
+            });
 
             services.PostConfigure<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme, options =>
             {
@@ -182,6 +190,10 @@ public sealed class CatalogApiFactory : WebApplicationFactory<Program>
             modelBuilder.Entity<SARE.Domain.Cart.Cart>().Property(cart => cart.LastSeenAt).IsConcurrencyToken();
             modelBuilder.Entity<SARE.Domain.Cart.Session>().Ignore("Version");
             modelBuilder.Entity<SARE.Domain.Cart.Session>().Property(session => session.LastActivityAt).IsConcurrencyToken();
+            modelBuilder.Entity<SARE.Domain.Payments.PaymentTransaction>().Ignore("Version");
+            modelBuilder.Entity<SARE.Domain.Payments.PaymentTransaction>().Property(tx => tx.UpdatedAtUtc).IsConcurrencyToken();
+            modelBuilder.Entity<SARE.Domain.Payments.UserWallet>().Ignore("Version");
+            modelBuilder.Entity<SARE.Domain.Payments.UserWallet>().Property(w => w.UpdatedAtUtc).IsConcurrencyToken();
         }
     }
 }

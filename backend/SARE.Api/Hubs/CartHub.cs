@@ -22,6 +22,7 @@ public class CartHub(
     private const string CartConnectionKey = "AuthenticatedCart";
     private sealed record CartConnection(string CartId, string HardwareToken);
     public const string SessionAdminsGroup = "SessionAdmins";
+    public const string CashierQueueGroup = "CashierQueue";
 
     public static string SessionCartGroup(string cartId) => $"session_cart_{cartId}";
 
