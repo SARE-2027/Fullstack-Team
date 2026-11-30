@@ -352,5 +352,5 @@ jobs:
           body_path: release-notes.md
           prerelease: ${{ needs.prepare.outputs.prerelease == 'true' }}
           make_latest: ${{ needs.prepare.outputs.prerelease != 'true' }}
-          generate_release_notes: true
+          generate_release_notes: false
           files: release-assets/*
