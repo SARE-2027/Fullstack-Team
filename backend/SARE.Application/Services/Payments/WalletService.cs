@@ -15,7 +15,8 @@ public sealed class WalletService(
     IUserRepository users,
     IUnitOfWork uow,
     IOptions<PaymentOptions> options,
-    IValidator<AdminWalletTopUpRequest> topUpValidator) : IWalletService
+    IValidator<AdminWalletTopUpRequest> topUpValidator,
+    TimeProvider? timeProvider = null) : IWalletService
 {
     public async Task<WalletResponse> GetWalletAsync(Guid userId, int historyLimit = 25, CancellationToken ct = default)
     {
@@ -63,7 +64,7 @@ public sealed class WalletService(
         if (!user.IsActive)
             throw new BusinessRuleException("Cannot top up an inactive user account.", "USER_INACTIVE");
 
-        var now = DateTime.UtcNow;
+        var now = (timeProvider ?? TimeProvider.System).GetUtcNow().UtcDateTime;
         var currency = options.Value.DefaultCurrency;
 
         await uow.ExecuteTransactionAsync(async () =>

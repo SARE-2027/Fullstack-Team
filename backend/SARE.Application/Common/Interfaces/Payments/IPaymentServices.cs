@@ -32,6 +32,8 @@ public interface IPaymentRepository
 
     Task AddTransactionAsync(PaymentTransaction transaction, CancellationToken ct = default);
     Task UpdateTransactionAsync(PaymentTransaction transaction, CancellationToken ct = default);
+    Task<bool> TryUpdateTransactionAsync(PaymentTransaction transaction, CancellationToken ct = default);
+    Task<bool> TryUpdateTransactionsAsync(IReadOnlyCollection<PaymentTransaction> transactions, CancellationToken ct = default);
 
     Task<PaymentWebhookEvent?> GetWebhookEventAsync(string providerKey, string externalEventId, CancellationToken ct = default);
     Task AddWebhookEventAsync(PaymentWebhookEvent webhookEvent, CancellationToken ct = default);
@@ -91,6 +93,16 @@ public interface IPaymentService
 
     Task<bool> CancelPendingForSessionAsync(
         Guid sessionId,
+        string reasonCode,
+        CancellationToken ct = default);
+
+    Task<PaymentTransaction?> StagePendingCancellationForSessionAsync(
+        Guid sessionId,
+        string reasonCode,
+        CancellationToken ct = default);
+
+    Task FinalizePendingCancellationAsync(
+        PaymentTransaction cancelledTransaction,
         string reasonCode,
         CancellationToken ct = default);
 

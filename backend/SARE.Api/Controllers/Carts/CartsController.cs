@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using SARE.Api.Authorization;
 using SARE.Application.Common.Interfaces;
 using SARE.Application.DTOs.Cart;
@@ -47,6 +48,7 @@ public sealed class CartsController(
     // Hardware telemetry authenticated via X-Cart-Token.
     [HttpPatch("{cartId}/telemetry")]
     [AllowAnonymous]
+    [EnableRateLimiting("CartHardwareTelemetry")]
     public async Task<ActionResult<CartTelemetryResponse>> UpdateTelemetry(
         string cartId,
         [FromBody] UpdateCartTelemetryRequest request,

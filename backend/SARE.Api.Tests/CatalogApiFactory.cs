@@ -36,6 +36,9 @@ public sealed class CatalogApiFactory : WebApplicationFactory<Program>
     public bool SimulateShelfMovementRace { get; set; }
     public bool EnableAsyncShelfCorrelation { get; init; }
     public int? ShelfTelemetryRateLimitPerMinute { get; init; }
+    public int? CartTelemetryRateLimitPerMinute { get; init; }
+    public int? AuthEndpointsRateLimitPerMinute { get; init; }
+    public int? PaymentWebhooksRateLimitPerMinute { get; init; }
     public bool UseApplicationJwt { get; init; }
     public bool EnableMockProvider { get; init; } = true;
     public string TransferInboxSecret { get; init; } = "test-transfer-inbox-secret";
@@ -59,7 +62,8 @@ public sealed class CatalogApiFactory : WebApplicationFactory<Program>
             services.AddDbContext<AppDbContext>(options => options.UseSqlite(_connection)
                 .AddInterceptors(new DeleteRaceInterceptor(this)));
             services.AddScoped<AppDbContext>(provider => new SqliteCatalogDbContext(
-                provider.GetRequiredService<DbContextOptions<AppDbContext>>()));
+                provider.GetRequiredService<DbContextOptions<AppDbContext>>(),
+                provider.GetService<TimeProvider>()));
             if (TimeProviderOverride is not null)
             {
                 services.RemoveAll<TimeProvider>();
@@ -72,6 +76,13 @@ public sealed class CatalogApiFactory : WebApplicationFactory<Program>
             {
                 options.UseBackgroundCorrelation = EnableAsyncShelfCorrelation;
                 options.TelemetryRateLimitPerMinute = ShelfTelemetryRateLimitPerMinute ?? 0;
+            });
+
+            services.PostConfigure<SARE.Application.Common.RateLimitingOptions>(options =>
+            {
+                options.CartHardwareTelemetryPermitLimit = CartTelemetryRateLimitPerMinute ?? 0;
+                options.AuthEndpointsPermitLimit = AuthEndpointsRateLimitPerMinute ?? 0;
+                options.PaymentWebhooksPermitLimit = PaymentWebhooksRateLimitPerMinute ?? 0;
             });
 
             services.PostConfigure<SARE.Application.Common.PaymentOptions>(opts =>
@@ -206,7 +217,8 @@ public sealed class CatalogApiFactory : WebApplicationFactory<Program>
         }
     }
 
-    private sealed class SqliteCatalogDbContext(DbContextOptions<AppDbContext> options) : AppDbContext(options)
+    private sealed class SqliteCatalogDbContext(DbContextOptions<AppDbContext> options, TimeProvider? timeProvider = null)
+        : AppDbContext(options, timeProvider)
     {
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {

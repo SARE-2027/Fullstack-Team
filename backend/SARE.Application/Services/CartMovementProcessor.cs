@@ -7,10 +7,11 @@ using SARE.Domain.Enums;
 namespace SARE.Application.Services;
 
 // قرار الهوية لكل item؛ المعلق رصيد كتلة للسلة، وليس قائمة منتجات نخمن عددها.
-public sealed class CartMovementProcessor(IOptions<CartMovementOptions> options)
+public sealed class CartMovementProcessor(IOptions<CartMovementOptions> options, TimeProvider? timeProvider = null)
 {
     private readonly CartWeightPolicy weightPolicy = new(options);
     private sealed record Change(CartMovementItem Item, SessionItem? Unit, CartItemEffect Effect);
+    private DateTime UtcNow() => (timeProvider ?? TimeProvider.System).GetUtcNow().UtcDateTime;
 
     public IReadOnlyList<SessionItem> Process(Session session, CartMovement movement,
         List<SessionItem> invoice, Dictionary<string, CartVariantData> catalog, IReadOnlyList<CartMovement> exitQueue)
@@ -22,6 +23,7 @@ public sealed class CartMovementProcessor(IOptions<CartMovementOptions> options)
         var additions = new List<SessionItem>();
         var inside = invoice.Where(item => item.RemovedAt == null && item.BasketPresence == BasketPresence.Inside).ToList();
 
+        var now = UtcNow();
         // السكان شراء مستقل، حتى لو كان في نفس الحركة دخول مجهول أو كانت هناك مراجعة مفتوحة.
         foreach (var scan in movement.Items.Where(item => item.Action == CartItemAction.Scan))
         {
@@ -31,7 +33,7 @@ public sealed class CartMovementProcessor(IOptions<CartMovementOptions> options)
                 scan.ReasonCode ??= "PRODUCT_UNAVAILABLE";
                 continue;
             }
-            var unit = NewUnit(session.Id, scan, catalog[scan.DetectedBarcode!], BasketPresence.Unconfirmed);
+            var unit = NewUnit(session.Id, scan, catalog[scan.DetectedBarcode!], BasketPresence.Unconfirmed, now);
             additions.Add(unit);
             changes.Add(new(scan, unit, CartItemEffect.Added));
         }
@@ -48,7 +50,7 @@ public sealed class CartMovementProcessor(IOptions<CartMovementOptions> options)
 
         foreach (var item in movement.Items.Where(item => item.Action == CartItemAction.Enter).Except(roundTrips))
         {
-            if (item.ReasonCode is not null || !StageEntry(session.Id, item, catalog, waiting, changes, additions))
+            if (item.ReasonCode is not null || !StageEntry(session.Id, item, catalog, waiting, changes, additions, now))
                 unknownEntries.Add(item);
         }
         foreach (var item in movement.Items.Where(item => item.Action == CartItemAction.Exit).Except(roundTrips))
@@ -118,7 +120,7 @@ public sealed class CartMovementProcessor(IOptions<CartMovementOptions> options)
                 + (weak.Action == CartItemAction.Enter ? candidateRange : candidateRange.Negative());
             if (expectedRange.Contains(actual) && actual != 0)
             {
-                if (weak.Action == CartItemAction.Enter && StageEntry(session.Id, weak, catalog, waiting, changes, additions))
+                if (weak.Action == CartItemAction.Enter && StageEntry(session.Id, weak, catalog, waiting, changes, additions, now))
                 {
                     unknownEntries.Remove(weak);
                     weak.ReasonCode = "WEIGHT_SUPPORTED";
@@ -139,7 +141,7 @@ public sealed class CartMovementProcessor(IOptions<CartMovementOptions> options)
         var physicalRange = CartWeightPolicy.Sum(changes.Select(PhysicalRange));
         var remainderRange = new CartWeightRange(actual, actual) - physicalRange;
         var physicalUncertainty = (int)Math.Max(Math.Abs(remainderRange.Min - remainder), Math.Abs(remainderRange.Max - remainder));
-        Apply(changes, additions, invoice, movement);
+        Apply(changes, additions, invoice, movement, UtcNow());
         if (itemProblem is not null) return Review(session, movement, itemProblem, additions);
         if (!movement.HasBasketChange)
         {
@@ -213,7 +215,7 @@ public sealed class CartMovementProcessor(IOptions<CartMovementOptions> options)
         session.BasketState = BasketState.Pending;
     }
     private static bool StageEntry(Guid sessionId, CartMovementItem item, Dictionary<string, CartVariantData> catalog,
-        List<SessionItem> waiting, List<Change> changes, List<SessionItem> additions)
+        List<SessionItem> waiting, List<Change> changes, List<SessionItem> additions, DateTime now)
     {
         var held = waiting.FirstOrDefault(unit => unit.Barcode == item.DetectedBarcode);
         if (held is not null)
@@ -228,7 +230,7 @@ public sealed class CartMovementProcessor(IOptions<CartMovementOptions> options)
             item.ReasonCode = "PRODUCT_UNAVAILABLE";
             return false;
         }
-        var unit = NewUnit(sessionId, item, variant, BasketPresence.Inside);
+        var unit = NewUnit(sessionId, item, variant, BasketPresence.Inside, now);
         additions.Add(unit);
         changes.Add(new(item, unit, CartItemEffect.Added));
         return true;
@@ -288,7 +290,7 @@ public sealed class CartMovementProcessor(IOptions<CartMovementOptions> options)
         return 0; // السكان والإلغاء خارج السلة لا يدخلان في فرق الوزن.
     }
 
-    private static void Apply(List<Change> changes, List<SessionItem> additions, List<SessionItem> invoice, CartMovement movement)
+    private static void Apply(List<Change> changes, List<SessionItem> additions, List<SessionItem> invoice, CartMovement movement, DateTime now)
     {
         foreach (var change in changes)
         {
@@ -309,14 +311,14 @@ public sealed class CartMovementProcessor(IOptions<CartMovementOptions> options)
                 unit.BasketDeviceBootId = movement.DeviceBootId;
                 unit.PlacementSequence = movement.Sequence;
             }
-            if (change.Effect == CartItemEffect.Removed) RemoveUnit(unit);
+            if (change.Effect == CartItemEffect.Removed) RemoveUnit(unit, now);
         }
         invoice.AddRange(additions);
     }
 
-    public static void RemoveUnit(SessionItem unit)
+    public static void RemoveUnit(SessionItem unit, DateTime? removedAt = null)
     {
-        unit.RemovedAt = DateTime.UtcNow;
+        unit.RemovedAt = removedAt ?? DateTime.UtcNow;
         unit.BasketPresence = BasketPresence.Outside;
         unit.RemovalRequestedAt = null;
     }
@@ -329,7 +331,7 @@ public sealed class CartMovementProcessor(IOptions<CartMovementOptions> options)
         return additions;
     }
 
-    private static SessionItem NewUnit(Guid sessionId, CartMovementItem item, CartVariantData variant, BasketPresence presence) => new()
+    private static SessionItem NewUnit(Guid sessionId, CartMovementItem item, CartVariantData variant, BasketPresence presence, DateTime addedAt) => new()
     {
         Id = Guid.NewGuid(),
         SessionId = sessionId,
@@ -341,7 +343,7 @@ public sealed class CartMovementProcessor(IOptions<CartMovementOptions> options)
         WeightTolerancePercent = item.WeightTolerancePercent,
         Source = item.Source,
         BasketPresence = presence,
-        AddedAt = DateTime.UtcNow
+        AddedAt = addedAt
     };
 
     private static List<CartMovementItem> RoundTrips(IEnumerable<CartMovementItem> items) => items

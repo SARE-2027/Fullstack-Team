@@ -20,7 +20,7 @@ public sealed partial class CartMovementService
             throw new ConflictException("An audit is already active.", "AUDIT_ACTIVE");
 
         session.BasketState = BasketState.NeedsStaff;
-        session.StaffRequestedAt ??= DateTime.UtcNow;
+        session.StaffRequestedAt ??= UtcNow();
         session.StaffRequestReason = request.Reason ?? "CUSTOMER_REQUESTED_HELP";
         var decision = AuditDecision(session, request, "STAFF_REQUESTED");
         return await SaveAndPublishAsync(session, decision,
@@ -52,7 +52,7 @@ public sealed partial class CartMovementService
             audit = new CartBasketAudit
             {
                 Id = Guid.NewGuid(), SessionId = sessionId,
-                StartedByUserId = adminUserId, StartedAtUtc = Microseconds(DateTime.UtcNow)
+                StartedByUserId = adminUserId, StartedAtUtc = Microseconds(UtcNow())
             };
             repository.AddAudit(audit);
             session.BasketState = BasketState.Auditing;
@@ -98,16 +98,17 @@ public sealed partial class CartMovementService
         var total = counted.Sum(item => (long)item.UnitPriceMinor);
         if (total > int.MaxValue) throw new ConflictException("Audit total exceeds the supported amount.", "TOTAL_LIMIT_EXCEEDED");
 
+        var now = UtcNow();
         // القائمة المؤقتة تصبح الفاتورة مرة واحدة؛ القديمة تظل محفوظة كتاريخ إزالة.
         var previous = await repository.GetSessionItemsAsync(session.Id, ct);
-        foreach (var item in previous.Where(item => item.RemovedAt == null)) CartMovementProcessor.RemoveUnit(item);
+        foreach (var item in previous.Where(item => item.RemovedAt == null)) CartMovementProcessor.RemoveUnit(item, now);
         var additions = counted.Select(item => new SessionItem
         {
             Id = Guid.NewGuid(), SessionId = session.Id, VariantId = item.VariantId, Barcode = item.Barcode,
             UnitPriceMinor = item.UnitPriceMinor, ExpectedWeightG = item.ExpectedWeightG,
             WeightTolerancePercent = item.WeightTolerancePercent,
             Source = CartItemSource.Manual, BasketPresence = BasketPresence.Inside,
-            PlacementSequence = decision.Sequence, AddedAt = DateTime.UtcNow
+            PlacementSequence = decision.Sequence, AddedAt = now
         }).ToList();
         foreach (var item in additions)
             decision.Items.Add(new CartMovementItem
@@ -125,7 +126,7 @@ public sealed partial class CartMovementService
             pending.ResolvedByMovementId = decision.Id;
         }
 
-        audit.CompletedAtUtc = session.LastAuditCompletedAtUtc = Microseconds(DateTime.UtcNow);
+        audit.CompletedAtUtc = session.LastAuditCompletedAtUtc = Microseconds(now);
         audit.CompletedByUserId = adminUserId;
         session.TotalMinor = (int)total;
         session.PendingWeightG = session.PendingWeightUncertaintyG = 0;
@@ -250,10 +251,10 @@ public sealed partial class CartMovementService
             throw new ConflictException("Valid command metadata and current session version are required.", "VALIDATION_FAILED");
     }
 
-    private static CartMovement AuditDecision(Session session, CartAuditCommand request, string reason)
+    private CartMovement AuditDecision(Session session, CartAuditCommand request, string reason)
     {
         session.LastMovementSequence = request.Sequence;
-        var now = Microseconds(DateTime.UtcNow);
+        var now = Microseconds(UtcNow());
         return new CartMovement
         {
             Id = request.MovementId, SessionId = session.Id, Sequence = request.Sequence, DeviceBootId = request.DeviceBootId,
