@@ -1,49 +1,49 @@
-# نظام الدفع والمحفظة القابل للتوسع — SARE Payments Guide
+# Extensible Payments & In-App Wallet Guide
 
-نظام الدفع في SARE مصمم بنمط **Plugin / Strategy + Hybrid DB Registry** ليعمل فورًا بدون الحاجة لحسابات تجار مدفوعة (عبر **كاشير Cash/POS + محفظة داخلية + فودافون كاش + إنستا باي + محاكي Demo**)، مع إمكانية إضافة أي بوابة دفع خارجية مستقبلاً (**Paymob / Stripe / Fawry / Apple Pay**) في 3 خطوات فقط دون تعديل سطر واحد في `PaymentService` أو `SessionService` أو `CartHub`.
-
----
-
-## 1. طرق الدفع الجاهزة افتراضيًا
-
-يتم زرع هذه الطرق تلقائيًا في جدول `payment_methods` عبر `DbInitializer.SeedDefaultPaymentMethodsAsync`، ويمكن للأدمن تفعيل/تعطيل أو تعديل أسماء أو ترتيب أو رقم فودافون كاش أو عنوان إنستا باي أي طريقة **فوريًا بدون إعادة تشغيل السيرفر**:
-
-| Code | ProviderKey | الاستخدام | التدفق |
-|---|---|---|---|
-| `wallet` | `wallet` | محفظة التطبيق (للعملاء المسجلين فقط) | خصم فوري بضغطة واحدة (بدون PIN) مع قيد محاسبي في `wallet_ledger_entries` وإغلاق فوري للجلسة. |
-| `instapay` | `instapay` | إنستا باي (`ipa` / `paymentLink` من `settings_json`) | يعرض QR + عنوان IPA + كود مرجع `SARE-XXXXXX` للملاحظات. يتأكد تلقائيًا عبر `transfer-inbox` أو بضغطة من الكاشير. |
-| `vodafone_cash` | `vodafone_cash` | فودافون كاش (`merchantPhone` من `settings_json`) | يعرض QR بكود USSD جاهز (`tel:*9*7*{merchant}*{amount}#` للمبالغ الصحيحة) + كود مرجع. يتأكد تلقائيًا عبر `transfer-inbox` أو بضغطة من الكاشير. |
-| `cash` | `cashier` | كاش عند الكاشير | يولّد كود قصير `SARE-XXXXXX` + QR ويظهر لحظيًا في طابور الكاشير عبر SignalR حتى يؤكد الموظف. |
-| `pos` | `cashier` | بطاقة بنكية (POS) عند الكاشير | نفس تدفق الكاشير مع تمييز وسيلة الدفع بالماكينة. |
-| `mock_instant` | `mock` | دفع تجريبي فوري | ينجح لحظيًا للـ Demo والاختبار (يختفي تلقائيًا عند `Payments:EnableMockProvider = false`). |
-| `mock_qr` | `mock` | دفع تجريبي QR | يولّد معاملة معلّقة تُحسم عبر `/api/v1/payments/mock/{id}/complete` أو `/fail`. |
+SARE's payment engine uses a **Plugin / Strategy + Hybrid DB Registry** architecture so the store works out of the box without paid merchant gateways (**Cash / POS Cashier + In-App Wallet + Vodafone Cash + InstaPay + Dev Mock**), while allowing external payment gateways (**Paymob / Stripe / Fawry / Apple Pay**) to be plugged in with 3 steps and zero changes to `PaymentService`, `SessionService`, `CartHub`, or controllers.
 
 ---
 
-## 2. أمان السلة الذكية أثناء الدفع (Smart Cart Guards)
+## 1. Built-In Payment Methods
 
-1. **شروط بدء الدفع (`InitiatePayment`):**
-   - الجلسة `open` وبحالة `BasketState = Verified`.
-   - `PendingWeightG == 0` ولا توجد حركات معلّقة أو طلبات إزالة (`RemovalRequestedAt == null`).
-   - الوزن الفعلي على الميزان يقع ضمن نطاق سماحية الأصناف الموجودة `Inside`.
-   - إجمالي الفاتورة `TotalMinor > 0` (الجلسة الفارغة تُغلق بـ `CloseSession` بدون دفع).
-   - لا توجد دفعة `pending` نشطة (يجب إلغاؤها أولاً) ولا دفعة `succeeded` سابقة.
-2. **منع الدفع المزدوج على مستوى PostgreSQL:**
-   - `ux_payment_transactions_pending_session`: معاملة معلّقة واحدة فقط لكل جلسة.
-   - `ux_payment_transactions_succeeded_session`: معاملة ناجحة واحدة فقط لكل جلسة.
-   - `ux_payment_transactions_idempotency_key`: منع تكرار المعاملات عند إعادة إرسال نفس `idempotencyKey`.
-3. **إلغاء تلقائي عند تعديل السلة:**
-   - عند وصول أي حركة سلة (`ReportCartMovement`) أو طلب إزالة (`RemoveSessionItem`) أو طلب مساعدة (`RequestStaff`) أثناء وجود دفع `pending`، يُلغى الدفع المعلّق تلقائيًا (`BASKET_MODIFIED` / `REMOVAL_REQUESTED` / `STAFF_REVIEW_REQUESTED`) ويُحدّث طابور الكاشير والسيشن فورًا.
-4. **حماية التأكيد / الـ Webhook المتأخر:**
-   - إذا وصل تأكيد تحويل تلقائي أو Webhook بعد انتهاء المهلة أو بعد تعديل السلة:
-     - إن كانت الجلسة لا تزال `open` و`Verified` بنفس المبلغ بالضبط ولم تُدفع سابقًا ← يُقبل الدفع وتُغلق الجلسة كـ `paid`.
-     - إن تغيّر المبلغ أو السلة أو أُغلقت الجلسة ← تُحفظ المعاملة بحالة **`NeedsReview`** ولا تضيع أموال العميل، وإذا كانت الجلسة لا تزال مفتوحة تتحول فورًا إلى **`BasketState.NeedsStaff`** (`PAYMENT_NEEDS_REVIEW`).
+Seeded automatically into `payment_methods` by `DbInitializer.SeedDefaultPaymentMethodsAsync`. An `Admin` can enable, disable, rename, reorder, or update merchant phone numbers / InstaPay IPA addresses **live without restarting the API**:
+
+| Code | ProviderKey | Audience / Channel | Flow |
+| --- | --- | --- | --- |
+| `wallet` | `wallet` | Authenticated customers (in-app wallet) | One-tap instant debit with double-entry ledger row in `wallet_ledger_entries` and immediate session closure. |
+| `instapay` | `instapay` | Kiosk, Mobile, Wallet Top-Up | Displays QR + IPA (`ipa` / `paymentLink` from `settings_json`) + reference code `SARE-XXXXXX`. Confirmed automatically via `transfer-inbox` or manually by a cashier. |
+| `vodafone_cash` | `vodafone_cash` | Kiosk, Mobile, Wallet Top-Up | Displays USSD QR (`tel:*9*7*{merchant}*{amount}#` for integer amounts) + reference code. Confirmed automatically via `transfer-inbox` or manually by a cashier. |
+| `cash` | `cashier` | Kiosk, Mobile, Wallet Top-Up | Generates short code `SARE-XXXXXX` + QR and appears in real time in the cashier queue via SignalR until staff confirms. |
+| `pos` | `cashier` | Kiosk, Mobile, Wallet Top-Up | Same cashier flow, tagged as card terminal (POS). |
+| `mock_instant` | `mock` | Dev / Demo only | Succeeds immediately (hidden automatically when `Payments:EnableMockProvider = false`). |
+| `mock_qr` | `mock` | Dev / Demo only | Creates a pending transaction settled via `/api/v1/payments/mock/{id}/complete` or `/fail`. |
 
 ---
 
-## 3. التحقق الهجين لفودافون كاش وإنستا باي (Transfer Inbox)
+## 2. Smart Cart Payment Guards
 
-يستقبل السيرفر رسائل SMS فودافون كاش وإشعارات إنستا باي من هاتف المتجر (عبر تطبيق Android SMS/Notification Forwarder) على:
+1. **Preconditions for `InitiatePayment`:**
+   - Session is `open` and `BasketState == Verified`.
+   - `PendingWeightG == 0`, no pending movements, and no active removal requests (`RemovalRequestedAt == null`).
+   - Measured basket weight matches the tolerance range of all `Inside` invoice items.
+   - `TotalMinor > 0` (empty sessions close via `CloseSession` without payment).
+   - No active `pending` payment (cancel it first) and no prior `succeeded` payment.
+2. **PostgreSQL Double-Payment Protection:**
+   - `ux_payment_transactions_pending_session`: at most one pending transaction per session.
+   - `ux_payment_transactions_succeeded_session`: at most one succeeded transaction per session.
+   - `ux_payment_transactions_idempotency_key`: deduplicates retries sharing the same `idempotencyKey`.
+3. **Automatic Cancellation on Basket Changes:**
+   - If a cart movement (`ReportCartMovement`), removal request (`RemoveSessionItem`), or staff help request (`RequestStaff`) arrives while a payment is `pending`, the pending payment is automatically cancelled (`BASKET_MODIFIED` / `REMOVAL_REQUESTED` / `STAFF_REVIEW_REQUESTED`), updating both the session and cashier queue immediately.
+4. **Late Webhook / Transfer Protection:**
+   - If an automatic transfer confirmation or provider webhook arrives after expiration or after basket modification:
+     - If the session is still `open`, `Verified`, exact same total, and unpaid -> accepts the payment and closes the session as `paid`.
+     - If the amount or basket changed, or the session is already closed -> preserves the transaction as **`NeedsReview`** so customer funds are never lost; if the session is still open, transitions it immediately to **`BasketState.NeedsStaff`** (`PAYMENT_NEEDS_REVIEW`).
+
+---
+
+## 3. Hybrid Vodafone Cash & InstaPay Verification (`transfer-inbox`)
+
+The store phone forwards incoming Vodafone Cash SMS / InstaPay notifications (e.g., via an Android SMS/Notification Forwarder app) to:
 
 ```http
 POST /api/v1/payments/webhooks/transfer-inbox
@@ -57,77 +57,90 @@ Content-Type: application/json
 }
 ```
 
-### قواعد المطابقة التلقائية (Zero False Positives)
-- يدعم المحلّل (`TransferNotificationParser`) اللغتين **العربية والإنجليزية** والأرقام العربية (`٠١٢٣٤٥٦٧٨٩`).
-- يرفض أي رسالة تحويل صادر (`تم تحويل مبلغ إلى...` / `You sent...`) تلقائيًا.
-- **ترتيب المطابقة:**
-  1. تطابق كود المرجع (`SARE-XXXXXX`) + نفس المزود والمبلغ ← **تأكيد تلقائي فوري**.
-  2. تطابق رقم المرسل / عنوان IPA (الذي أرسله العميل في `SubmitTransferProof`) + نفس المبلغ ← **تأكيد تلقائي فوري**.
-  3. وجود معاملة `pending` وحيدة فقط في السوبرماركت بنفس المزود والمبلغ (ما لم يفعّل الأدمن `"requireSenderMatch": true` في `settings_json`) ← **تأكيد تلقائي فوري**.
-  4. **التباس (أكثر من عربة بنفس المبلغ في نفس اللحظة):** لا يؤكد تلقائيًا أبدًا! يسجلها `ambiguous_match` ويبث حدث **`TransferNotificationReceived`** فورًا لطابور الكاشير ليؤكد الموظف المعاملة الصحيحة بضغطة واحدة.
+### Auto-Matching Rules (Zero False Positives)
+
+- `TransferNotificationParser` parses both **Arabic and English** messages and Arabic-Indic numerals (`٠١٢٣٤٥٦٧٨٩`).
+- Outgoing transfer messages (`تم تحويل مبلغ إلى...` / `You sent...`) are automatically rejected.
+- **Matching precedence:**
+  1. Exact reference code (`SARE-XXXXXX`) + same provider and amount -> **instant auto-confirm**.
+  2. Matching sender phone / IPA (submitted by the customer via `SubmitTransferProof`) + same amount -> **instant auto-confirm**.
+  3. Unique `pending` transaction across the store with the same provider and amount (unless the admin sets `"requireSenderMatch": true` in `settings_json`) -> **instant auto-confirm**.
+  4. **Ambiguous match** (multiple carts expecting the same amount simultaneously): never auto-confirms! Records `ambiguous_match` and broadcasts **`TransferNotificationReceived`** to the cashier queue so staff can confirm the right cart with one tap.
 
 ---
 
-## 4. واجهات الـ API و SignalR
+## 4. SignalR & REST HTTP Contracts
 
-### أوامر SignalR على `/hubs/cart`
+### SignalR Commands on `/hubs/cart`
 
-| الأمر | الصلاحية | الوظيفة |
-|---|---|---|
-| `GetPaymentMethods(sessionId)` | جهاز العربة المنضم | يرجّع الطرق المتاحة للكيوسك + صلاحية كل طريقة + رصيد المحفظة إن كان العميل مسجلاً |
-| `InitiatePayment(sessionId, request)` | جهاز العربة المنضم | يبدأ الدفع ويرجع `PaymentTransactionResponse` + `CartSummaryResponse` |
-| `SubmitTransferProof(sessionId, paymentId, request)` | جهاز العربة المنضم | يُبلغ الكاشير أن العميل أتم التحويل مع رقم المرسل/العملية اختياريًا |
-| `CancelPayment(sessionId, paymentId)` | جهاز العربة المنضم | يلغي محاولة الدفع المعلّقة ليكمل العميل التسوق |
-| `GetSessionPayment(sessionId)` | جهاز العربة المنضم | يقرأ أحدث محاولة دفع للجلسة |
-| `CreateSessionClaimCode(sessionId)` | جهاز العربة المنضم | يولّد كود QR موقّع بـ HMAC-SHA256 (5 دقائق) لربط جلسة ضيف بتطبيق موبايل العميل |
-| `AttachCustomer(sessionId, nfcUid)` | جهاز العربة المنضم | يربط عميلًا بالجلسة المفتوحة عبر NFC أثناء التسوق |
-| `JoinCashierQueueGroup()` / `LeaveCashierQueueGroup()` | Staff / Admin JWT | الاشتراك في أحداث `CashierPaymentUpdated` و`TransferNotificationReceived` اللحظية |
+| Command | Access | Description |
+| --- | --- | --- |
+| `GetPaymentMethods(sessionId)` | Joined cart device | Returns enabled kiosk methods, availability flags, and attached customer wallet balance |
+| `InitiatePayment(sessionId, request)` | Joined cart device | Starts payment and returns `PaymentInitiationResponse` (transaction + updated session) |
+| `SubmitTransferProof(sessionId, paymentId, request)` | Joined cart device | Submits optional sender phone / IPA / reference for transfer matching |
+| `CancelPayment(sessionId, paymentId)` | Joined cart device | Cancels a pending payment so the shopper can resume shopping |
+| `GetSessionPayment(sessionId)` | Joined cart device | Reads the latest payment attempt for the session |
+| `CreateSessionClaimCode(sessionId)` | Joined cart device | Generates an HMAC-SHA256 signed QR claim code (valid 5 minutes) to link a guest cart session to the customer's mobile app |
+| `AttachCustomer(sessionId, nfcUid)` | Joined cart device | Attaches a registered customer to an open session via NFC mid-trip |
+| `JoinCashierQueueGroup()` / `LeaveCashierQueueGroup()` | `Staff` (`Staff` / `Admin` JWT) | Subscribes to live `CashierPaymentUpdated` and `TransferNotificationReceived` events |
 
-### مسارات REST HTTP
+### REST HTTP Endpoints
 
-#### قراءة الطرق وإدارتها
-- `GET /api/v1/payment-methods?channel=kiosk|mobile|topup` (عام)
-- `GET /api/v1/sessions/{sessionId}/payment-methods` (مالك الجلسة أو Staff/Admin)
-- `GET /api/v1/payment-methods/manage` (`Admin` — كل الطرق حتى المعطّلة)
-- `GET /api/v1/payment-methods/{code}` (`Admin` — تفاصيل طريقة دفع محددة)
-- `POST /api/v1/payment-methods` (`Admin`)
-- `PUT /api/v1/payment-methods/{code}` (`Admin` — لتغيير رقم فودافون كاش أو عنوان إنستا باي أو الحدود فورًا)
-- `PATCH /api/v1/payment-methods/{code}/status` (`Admin` — تفعيل/تعطيل فوري)
+#### Payment Methods (`PaymentMethodsController` — `/api/v1/payment-methods`)
+| Method | Route | Policy / Access | Description |
+| --- | --- | --- | --- |
+| `GET` | `/api/v1/payment-methods?channel=kiosk\|mobile\|topup` | Public | List enabled payment methods for a channel |
+| `GET` | `/api/v1/payment-methods/manage` | `Admin` | List all configured payment methods (including disabled) |
+| `GET` | `/api/v1/payment-methods/{code}` | `Admin` | Read one payment method's full configuration |
+| `POST` | `/api/v1/payment-methods` | `Admin` | Register a new payment method backed by a registered provider |
+| `PUT` | `/api/v1/payment-methods/{code}` | `Admin` | Update labels, limits, channels, or `settingsJson` live without restart |
+| `PATCH` | `/api/v1/payment-methods/{code}/status` | `Admin` | Enable or disable a payment method immediately |
 
-#### الدفع وربط الجلسات والإيصالات
-- `POST /api/v1/sessions/{sessionId}/claim` (`Authorize` — `{ "claimCode": "..." }`)
-- `POST /api/v1/sessions/{sessionId}/payments` (`Authorize`: مالك الجلسة أو Admin)
-- `GET /api/v1/sessions/{sessionId}/payments` (المالك أو Staff/Admin)
-- `POST /api/v1/sessions/{sessionId}/payments/{paymentId}/proof` (المالك أو Admin)
-- `POST /api/v1/sessions/{sessionId}/payments/{paymentId}/cancel` (المالك أو Staff/Admin)
-- `GET /api/v1/payments/{paymentId}` و`GET /api/v1/payments/{paymentId}/receipt` (المالك أو Staff/Admin)
+#### Session Claim, Payments & Receipts (`PaymentsController`)
+| Method | Route | Policy / Access | Description |
+| --- | --- | --- | --- |
+| `POST` | `/api/v1/sessions/{sessionId}/claim` | `[Authorize]` | Claim a guest cart session using `{ "claimCode": "..." }` |
+| `GET` | `/api/v1/sessions/{sessionId}/payment-methods` | `[Authorize]` (owner or `Staff`/`Admin`) | List payment methods available for a specific session |
+| `POST` | `/api/v1/sessions/{sessionId}/payments` | `[Authorize]` (owner or `Admin`) | Initiate payment for a session |
+| `GET` | `/api/v1/sessions/{sessionId}/payments` | `[Authorize]` (owner or `Staff`/`Admin`) | List payment attempts for a session |
+| `POST` | `/api/v1/sessions/{sessionId}/payments/{paymentId}/proof` | `[Authorize]` (owner or `Admin`) | Submit transfer proof (Vodafone Cash / InstaPay) |
+| `POST` | `/api/v1/sessions/{sessionId}/payments/{paymentId}/cancel` | `[Authorize]` (owner or `Staff`/`Admin`) | Cancel a pending payment |
+| `GET` | `/api/v1/payments/{paymentId}` | `[Authorize]` (owner or `Staff`/`Admin`) | Read payment transaction state |
+| `GET` | `/api/v1/payments/{paymentId}/receipt` | `[Authorize]` (owner or `Staff`/`Admin`) | Read formatted payment receipt |
 
-#### المحفظة الداخلية (In-App Wallet)
-- `GET /api/v1/wallets/me?limit=25` (العميل: الرصيد + سجل الـ Ledger)
-- `POST /api/v1/wallets/me/topup` (العميل: شحن المحفظة عبر `instapay`, `vodafone_cash`, `cash`, `pos`, `mock_*`)
-- `GET /api/v1/wallets/{userId}` (`Staff` / `Admin`)
-- `POST /api/v1/wallets/{userId}/topup` (`Staff` / `Admin`: شحن كاش فوري بـ `idempotencyKey`)
+#### Cashier Queue & Dispute Review (`PaymentsController`)
+| Method | Route | Policy / Access | Description |
+| --- | --- | --- | --- |
+| `GET` | `/api/v1/payments/pending` | `Staff` (`Staff` / `Admin`) | List pending cashier and transfer payments |
+| `GET` | `/api/v1/payments/by-reference/{referenceCode}` | `Staff` (`Staff` / `Admin`) | Look up a pending payment by `SARE-XXXXXX` code |
+| `POST` | `/api/v1/payments/{paymentId}/confirm` | `Staff` (`Staff` / `Admin`) | Confirm receipt of cash/POS/transfer payment |
+| `POST` | `/api/v1/payments/{paymentId}/reject` | `Staff` (`Staff` / `Admin`) | Reject a pending payment |
+| `GET` | `/api/v1/payments/needs-review` | `Admin` | List late/mismatched transfers requiring manual resolution |
+| `POST` | `/api/v1/payments/{paymentId}/resolve-review` | `Admin` | Resolve a `NeedsReview` transaction |
 
-#### الكاشير والمراجعة الإدارية
-- `GET /api/v1/payments/pending` (`Staff` / `Admin`)
-- `GET /api/v1/payments/by-reference/{referenceCode}` (`Staff` / `Admin`)
-- `POST /api/v1/payments/{paymentId}/confirm` (`Staff` / `Admin`)
-- `POST /api/v1/payments/{paymentId}/reject` (`Staff` / `Admin`)
-- `GET /api/v1/payments/needs-review` (`Admin`)
-- `POST /api/v1/payments/{paymentId}/resolve-review` (`Admin`)
+#### Webhooks & Dev Simulation (`PaymentsController`)
+| Method | Route | Policy / Access | Description |
+| --- | --- | --- | --- |
+| `POST` | `/api/v1/payments/webhooks/transfer-inbox` | `X-Transfer-Secret` | SMS/notification inbox webhook for auto-matching |
+| `POST` | `/api/v1/payments/webhooks/{providerKey}` | Provider signature | Unified webhook endpoint for external payment gateways |
+| `POST` | `/api/v1/payments/mock/{paymentId}/complete` | Dev (`EnableMockProvider = true`) | Simulate mock payment success (`403` when disabled) |
+| `POST` | `/api/v1/payments/mock/{paymentId}/fail` | Dev (`EnableMockProvider = true`) | Simulate mock payment failure (`403` when disabled) |
 
-#### Webhooks والمحاكاة
-- `POST /api/v1/payments/webhooks/transfer-inbox` (`X-Transfer-Secret`)
-- `POST /api/v1/payments/webhooks/{providerKey}` (مسار موحّد لأي بوابة خارجية مستقبلية)
-- `POST /api/v1/payments/mock/{paymentId}/complete` و`/fail` (يعمل فقط عند `Payments:EnableMockProvider = true`)
+#### In-App Wallets (`WalletsController` — `/api/v1/wallets`)
+| Method | Route | Policy / Access | Description |
+| --- | --- | --- | --- |
+| `GET` | `/api/v1/wallets/me?limit=25` | `[Authorize]` | Current customer's balance and recent ledger entries |
+| `POST` | `/api/v1/wallets/me/topup` | `[Authorize]` | Initiate self top-up via `instapay`, `vodafone_cash`, `cash`, `pos`, `mock_*` |
+| `GET` | `/api/v1/wallets/{userId}?limit=25` | `Staff` (`Staff` / `Admin`) | Inspect a customer's wallet and ledger |
+| `POST` | `/api/v1/wallets/{userId}/topup` | `Staff` (`Staff` / `Admin`) | Instant cashier cash top-up with `idempotencyKey` |
 
 ---
 
-## 5. إزاي تضيف طريقة دفع جديدة مستقبلاً (Paymob / Stripe / Fawry) في 3 خطوات
+## 5. Adding a New Payment Gateway (e.g., Paymob / Stripe / Fawry) in 3 Steps
 
-بفضل عقد `IPaymentMethodHandler` و`PaymentMethodRegistry`، لا تحتاج لتعديل أي سطر في `PaymentService` أو `SessionService` أو `CartHub` أو Controllers:
+Thanks to `IPaymentMethodHandler` and `PaymentMethodRegistry`, no existing services, hubs, or controllers need changes:
 
-### الخطوة 1: أنشئ Handler جديد في `SARE.Infrastructure/Payments/`
+### Step 1: Implement `IPaymentMethodHandler` in `SARE.Infrastructure/Payments/`
 ```csharp
 public sealed class PaymobPaymentHandler(IHttpClientFactory httpFactory, IOptions<PaymobOptions> opts)
     : IPaymentMethodHandler
@@ -158,12 +171,12 @@ public sealed class PaymobPaymentHandler(IHttpClientFactory httpFactory, IOption
 }
 ```
 
-### الخطوة 2: سجّله بسطر واحد في `SARE.Infrastructure/Extensions/DependencyInjection.cs`
+### Step 2: Register in `SARE.Infrastructure/Extensions/DependencyInjection.cs`
 ```csharp
 services.AddPaymentMethod<PaymobPaymentHandler>();
 ```
 
-### الخطوة 3: أضف الطريقة من لوحة الأدمن (بدون Restart!)
+### Step 3: Enable via Admin HTTP (No Restart Required)
 ```http
 POST /api/v1/payment-methods
 Authorization: Bearer <admin-jwt>
@@ -180,19 +193,23 @@ Content-Type: application/json
   "settingsJson": "{\"channel\":\"card\"}"
 }
 ```
-وسيستقبل السيرفر تلقائيًا Webhooks البوابة الجديدة على `/api/v1/payments/webhooks/paymob` ويغلق الجلسة ويبث `SessionUpdated` و`CheckoutSuccess` تلقائيًا!
+Incoming callbacks automatically route to `/api/v1/payments/webhooks/paymob`, close the session, and broadcast `SessionUpdated` + `CheckoutSuccess`.
 
 ---
 
-## 6. الإعدادات وتحديث قاعدة البيانات
+## 6. Configuration (`Payments` Section) & Migrations
 
-تطبيق الـ Migration على PostgreSQL:
+| Setting | Default | Purpose |
+| --- | --- | --- |
+| `Payments:DefaultCurrency` | `"EGP"` | Store currency code |
+| `Payments:DefaultExpirationSeconds` | `900` | Default pending payment TTL (15 min) |
+| `Payments:CashierExpirationSeconds` | `900` | Cashier queue pending payment TTL |
+| `Payments:EnableMockProvider` | `false` (`true` in Development) | Enables `mock_instant` / `mock_qr` and mock completion endpoints |
+| `Payments:ClaimCodeExpirationSeconds` | `300` | Signed session claim QR TTL (5 min) |
+| `Payments:TransferInboxSecret` | `""` | Shared secret verified against `X-Transfer-Secret` header |
+| `Payments:ClaimSigningSecret` | `""` | Optional HMAC key for claim codes (falls back to `Jwt:SecretKey`) |
+
+Apply migrations from `backend/`:
 ```powershell
 dotnet ef database update --project SARE.Infrastructure --startup-project SARE.Api
 ```
-
-الإعدادات في `appsettings.json` (تُضبط الأسرار في User Secrets أو Environment Variables في Production):
-- `Payments:DefaultCurrency`: الافتراضي `"EGP"`.
-- `Payments:EnableMockProvider`: `true` في `appsettings.Development.json` و`false` في `appsettings.json` (يمكن تفعيله مؤقتًا بـ `Payments__EnableMockProvider=true` وقت العرض).
-- `Payments:TransferInboxSecret`: السر المشترك في Header `X-Transfer-Secret`.
-- `Payments:ClaimSigningSecret`: اختياري (يستخدم `Jwt:SecretKey` تلقائيًا إن لم يُحدد).

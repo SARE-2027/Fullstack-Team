@@ -16,9 +16,25 @@ database query; there is no query per session or per item.
 the same `CartSummaryResponse` for an individual session. Both HTTP start routes
 and the hub start/close/join methods also use that session contract. Movement
 acknowledgements keep their operation-result envelope, with the same full DTO
-in `session` when present. Device credentials permit access to that cart only;
-Admin JWTs permit management, Staff JWTs permit individual reads. The all-sessions
-endpoint is admin-only. Ordinary customer ownership/history is separate work.
+in `session` when present. Device credentials permit access to that cart only via `/hubs/cart`.
+
+## HTTP endpoints (`/api/v1/sessions`)
+
+| Method | Route | Policy | Description |
+| --- | --- | --- | --- |
+| `GET` | `/api/v1/sessions` | `Staff` (`Staff` / `Admin`) | Load all sessions (newest first) |
+| `GET` | `/api/v1/sessions/{id}` | `Staff` (`Staff` / `Admin`) | Read one session summary with active items and audit state |
+| `POST` | `/api/v1/sessions/{id}/close` | `Staff` (`Staff` / `Admin`) | Close or abandon an open session |
+| `POST` | `/api/v1/sessions/{sessionId}/staff-request` | `Staff` (`Staff` / `Admin`) | Freeze session for staff review (`NeedsStaff`) |
+| `POST` | `/api/v1/sessions/{sessionId}/audit/start` | `Staff` (`Staff` / `Admin`) | Start a live staff recount draft (`Auditing`) |
+| `POST` | `/api/v1/sessions/{sessionId}/audit/remove-item` | `Staff` (`Staff` / `Admin`) | Remove a mistaken scan from the active audit draft |
+| `POST` | `/api/v1/sessions/{sessionId}/audit/commit` | `Staff` (`Staff` / `Admin`) | Commit the reviewed draft and restore `Verified` |
+| `POST` | `/api/v1/sessions` | `Admin` | Manually start a session on a cart |
+| `POST` | `/api/v1/sessions/{sessionId}/checkout` | `Admin` | Manually checkout a session |
+| `POST` | `/api/v1/sessions/{sessionId}/movements` | `Admin` | HTTP equivalent of `ReportCartMovement` |
+| `POST` | `/api/v1/sessions/{sessionId}/exit-confirmation` | `Admin` | HTTP equivalent of `ConfirmExitChoice` |
+
+> Payment & session-claim routes under `/api/v1/sessions/{sessionId}/...` are documented in [payments.md](payments.md). Cart fleet and telemetry routes under `/api/v1/carts` are documented in [cart-fleet.md](cart-fleet.md).
 
 Each session contains:
 
@@ -95,8 +111,8 @@ complete session DTO with all its active items, matching the HTTP response.
 | Staff / Admin | `JoinSessionsGroup()` with a Staff/Admin JWT | Changes to every session. |
 | Cart client | `JoinCartGroup(cartId, hardwareToken)` | Changes to that cart's sessions only. |
 
-`LeaveSessionsGroup()` and `LeaveCartGroup(cartId)` unsubscribe. Anonymous users,
-customers, and staff cannot join the all-sessions group. Cart subscriptions
+`LeaveSessionsGroup()` and `LeaveCartGroup(cartId)` unsubscribe. Anonymous users
+and customers cannot join the all-sessions group (`Staff` policy allows `Staff` and `Admin`). Cart subscriptions
 require the existing hardware credential to match the cart's configured token;
 an unprovisioned cart cannot expose its session data without a token.
 
@@ -106,8 +122,8 @@ Repeat this call after every reconnect; historical sessions are not returned by
 this method. A connection belongs to one cart at a time. See
 [cart-signalr.md](cart-signalr.md) for inbound device commands and retry rules.
 
-Admins receive `SessionUpdated` through `JoinSessionsGroup`, including when they
-also join a cart for its separate alerts. The session admin and cart update groups
+Staff and admins receive `SessionUpdated` through `JoinSessionsGroup`, including when they
+also join a cart for its separate alerts. The session staff/admin and cart update groups
 have separate membership so these subscriptions do not duplicate a session
 update. Group names for this routing are internal; clients use the hub methods.
 
@@ -153,11 +169,13 @@ SignalR notifications are best effort. A failed send is logged after the save;
 HTTP reads or the device join snapshot recover the state after missed updates. There is
 no durable event replay or outbox in this change.
 
-`SessionUpdated` is the only session state event for both admins and carts.
-The former `SessionStarted`, `SessionClosed`, and `CartUpdated` events are no
-longer sent; clients subscribing to them must use `SessionUpdated` and read the
-session's `status` instead. Its payload always includes all active items.
-`CheckoutSuccess` and low-battery alerts remain separate events. Uncertain weight
+`SessionUpdated` is the only session state event for both staff/admins and carts.
+The former `SessionStarted` and `SessionClosed` events are no longer sent; clients
+must use `SessionUpdated` and read the session's `status` instead. Its payload always
+includes all active items.
+Cart fleet, telemetry, battery, and offline presence updates use the unified **`CartUpdated`**
+event (`CartFleetItemResponse`), replacing any separate `LowBatteryWarning` event — see
+[cart-fleet.md](cart-fleet.md). `CheckoutSuccess` remains separate. Uncertain weight
 or identity is represented by the session review state; dedicated fraud events
 remain deferred.
 Catalog and dashboard-count SignalR updates are deferred.

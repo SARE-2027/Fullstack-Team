@@ -1,24 +1,28 @@
-# تسجيل وتجهيز كارت جديدة
+# Smart Cart Provisioning & Registration
 
-## التسجيل الأول من جهاز الـhardware
+## 1. First-Time Hardware Self-Provisioning (SignalR)
 
-البرنامج واحد لكل الأجهزة. هوية كل كارت محفوظة في ملف إعدادات دائم على الـSD card، وليست قيمة ثابتة داخل الكود أو كاش في الذاكرة.
+All cart devices run the same firmware image. Each cart's identity is persisted in a local configuration file on its SD card rather than hardcoded or kept only in memory.
 
-1. قبل الاتصال، يقرأ الجهاز الـ`cartId` والـ`hardwareToken` من ملفه المحلي.
-2. لو لم يُجهّز الجهاز بعد ولا توجد بيانات هوية محفوظة، يتصل بـSignalR على `/hubs/cart` وينادي `RegisterCart` بطلب `{}` أو `{ "swVersion": "pi-v1" }`.
-3. السيرفر يسجّل كارت جديدة ويرجع `CartRegistrationResponse` الموضحة بالأسفل. الجهاز يحفظ الـID والتوكن الأصلي معًا في ملف دائم قبل المتابعة؛ لا يحفظ hash بدل التوكن.
-4. بعد نجاح الحفظ، ينادي `JoinCartGroup(cartId, hardwareToken)` باستخدام البيانات المستلمة.
-5. في كل تشغيل أو reconnect لاحق، يستخدم نفس البيانات وينادي `JoinCartGroup` فقط.
+1. On startup, the device reads `cartId` and `hardwareToken` from its persistent local file.
+2. If the device has not been provisioned yet (no saved credentials), it connects to `/hubs/cart` and invokes `RegisterCart({})` or `RegisterCart({ "swVersion": "pi-v1" })`.
+3. The server creates a new cart and returns `CartRegistrationResponse`. The device **must atomically persist both `cartId` and the raw `hardwareToken`** before continuing (never store a hash instead of the raw token).
+4. After saving, the device invokes `JoinCartGroup(cartId, hardwareToken)` using the persisted credentials.
+5. On every subsequent boot or reconnect, the device loads the saved credentials and invokes `JoinCartGroup` only — never `RegisterCart` again.
 
-`RegisterCart` لا تحتاج JWT أو كود تجهيز، لكنها تعمل فقط والتسجيل مفتوح. التسجيل **مقفول افتراضيًا**، والأدمن يفتحه من الـHub بـ`SetCartRegistrationOpen(true)` وقت تجهيز العربات ثم يقفله بـ`SetCartRegistrationOpen(false)`، ويقرأ حالته بـ`GetCartRegistrationOpen()`. وهو مقفول ترجع `RegisterCart` خطأ `REGISTRATION_CLOSED` ولا يُحفظ شيء.
-الحالة flag في ذاكرة السيرفر فقط (مشترك بين كل الاتصالات)، فأي restart يرجّعه مقفول. القفل يمنع التسجيل الجديد فقط؛ العربات المسجّلة تكمل `JoinCartGroup` عادي.
-التسجيل لا ينضم للجروبات، ولا يبدأ جلسة، ولا يبث توكن الجهاز لأي مشترك؛ بيانات التجهيز ترجع لصاحب الاستدعاء فقط.
+### Registration Gate Security
 
-مثال توضيحي للبرنامج على الجهاز، مع دوال قراءة وحفظ ينفذها فريق الـhardware:
+- `RegisterCart` is `[AllowAnonymous]` but **closed by default**.
+- An `Admin` opens registration during physical onboarding via `SetCartRegistrationOpen(true)` on `/hubs/cart`, provisions the carts, and closes it via `SetCartRegistrationOpen(false)` (current state can be read with `GetCartRegistrationOpen()`).
+- While closed, `RegisterCart` fails with `REGISTRATION_CLOSED` without writing to the database.
+- The gate state lives in server memory (`CartRegistrationGate`), so any server restart resets it to closed. Closing registration only blocks new provisioning; already-registered carts continue calling `JoinCartGroup` normally.
+- `RegisterCart` does not join any groups, does not start a session, and never broadcasts the raw `hardwareToken` to other subscribers (only `CartUpdated` without the token is broadcast to dashboard listeners).
+
+### Device Boot Example
 
 ```javascript
 connection.on("SessionUpdated", session => {
-  // Display the session and its items; use status and version.
+  // Display the session and its items; merge using sessionId and version.
 });
 await connection.start();
 
@@ -36,17 +40,16 @@ const session = await connection.invoke(
   "JoinCartGroup", credentials.cartId, credentials.hardwareToken);
 ```
 
-`loadDeviceCredentials` ترجع `null` لجهاز لم يُجهّز فقط. لو الملف ناقص أو تالف، أو فشل الحفظ، أو رُفض التوكن عند الانضمام، يعرض الجهاز مشكلة تجهيز؛ لا يمسح البيانات ولا ينادي التسجيل تلقائيًا.
-على reconnect يُعاد الانضمام بنفس الهوية، وليس إعادة تنفيذ التسجيل.
+- `loadDeviceCredentials` must return `null` only for an unprovisioned device. If the file is corrupted, saving fails, or `JoinCartGroup` rejects the token, surface a provisioning error instead of wiping credentials or auto-re-registering.
+- Hub error codes: `REGISTRATION_CLOSED`, `VALIDATION_FAILED`, `CART_ALREADY_JOINED` (if the connection is already bound to a cart).
 
-أخطاء التسجيل تصل كـSignalR invocation errors: `VALIDATION_FAILED` للطلب غير الصحيح، و`CART_ALREADY_JOINED` لو الاتصال مرتبط بالفعل بكارت.
+---
 
-## التسجيل اليدوي من الأدمن
+## 2. Manual Provisioning via HTTP (`Admin`)
 
-`POST /api/v1/carts` يتطلب JWT بدور `Admin`، باستخدام `Authorization: Bearer <admin-jwt>`.
-الطلب بدون تسجيل دخول يرجع `401`، وطلبات `Customer` أو `Staff` ترجع `403`.
+`POST /api/v1/carts` requires an `Admin` JWT (`AuthorizationPolicies.Admin`). Unauthenticated requests return `401`; `Customer` and `Staff` return `403`.
 
-أرسل جسم JSON؛ `{}` كفاية. يمكن تحديد نسخة السوفتوير اختياريًا:
+Send a JSON body (`{}` is valid; `swVersion` is optional, trimmed, max 32 characters; blank becomes `null`, longer values return `400`):
 
 ```json
 {
@@ -54,10 +57,7 @@ const session = await connection.invoke(
 }
 ```
 
-`swVersion` اختيارية، بحد أقصى 32 حرفًا بعد إزالة المسافات من الطرفين.
-القيمة الفارغة تُحفظ `null`، والقيمة الأطول ترجع `400` بدون إنشاء كارت.
-
-الـHTTP endpoint والـHub يناديان `ICartService.RegisterCartAsync` داخل `CartService` الموجودة، وتُحفظ الكارت عبر `CartRepository` الموجودة. الـHTTP ترجع `201 Created` بنفس بيانات رد `RegisterCart`:
+Both the HTTP endpoint and SignalR `RegisterCart` call `ICartService.RegisterCartAsync`. HTTP returns `201 Created` with `Cache-Control: no-store`:
 
 ```json
 {
@@ -68,31 +68,20 @@ const session = await connection.invoke(
 }
 ```
 
-- السيرفر يولّد `cartId` ثابتًا بطول 32 حرفًا، وتوكن عشوائيًا مستقلًا لكل كارت بقوة 256 بت (64 حرف hexadecimal).
-- قاعدة البيانات تحتفظ فقط بـSHA-256 hash للتوكن في `TokenHash`. لا يرجع الـhash في الاستجابة.
-- التوكن الأصلي يظهر في رد الإنشاء فقط. الجهاز يحفظه في إعداداته المحلية، وليس في تطبيق العميل أو الكود المشترك. عند التسجيل اليدوي، سلّم البيانات لفريق الـhardware عبر قناة خاصة.
-- استجابة HTTP تحمل `Cache-Control: no-store`. لا تسجل بيانات التجهيز أو رد SignalR في logs أو analytics.
-- الكارت تبدأ مفعّلة، لكن هذا لا يعني أنها متصلة: `LastSeenAt` و`BatteryPct` يظلان `null` حتى يرسل الجهاز telemetry.
-- الـID والتوكن من السيرفر؛ لا تحتاج إرسالهم في طلب الإنشاء. كل طلب إنشاء ناجح ينشئ كارت مستقلة. التسجيل ليس idempotent حاليًا: لو ضاع الرد بعد الحفظ على السيرفر أو فُقد ملف الهوية، إعادة التسجيل يمكن أن تنشئ كارت إضافية. لا توجد حاليًا عملية لاسترجاع التوكن أو تجديده، فلا تعمل retry تلقائيًا للتسجيل عند نتيجة غير معروفة.
+### Credential & Lifecycle Guarantees
 
-## توصيل جهاز الـhardware
+- The server generates a 32-character hex `cartId` (`Guid.NewGuid().ToString("N")`) and an independent 256-bit random `hardwareToken` (64 lowercase hex characters).
+- Only the SHA-256 hash is persisted in `TokenHash`; the hash is never returned in responses, and the raw token is shown **once** at creation time.
+- Never log `CartRegistrationResponse` or embed a cart's hardware token in customer apps or shared frontend bundles.
+- Newly created carts start with `status = "active"`, `lastSeenAt = null`, and `batteryPct = null` (`isOnline = false` until the device sends its first telemetry report).
+- Registration is not idempotent: calling it twice creates two distinct carts. Do not blindly retry on an unknown network outcome.
 
-عند استخدام التسجيل اليدوي، جهّز الجهاز بعنوان السيرفر و`cartId` و`hardwareToken` من استجابة الأدمن، ثم اتبع خطوة الانضمام السابقة. إنشاء كارت من الأدمن لا ينقل بياناتها تلقائيًا للجهاز.
+---
 
-الـhardware token ليس JWT: يُرسل كوسيط إلى `JoinCartGroup`.
-الرجوع بـ`null` يعني أن الجهاز انضم بنجاح ولا توجد جلسة مفتوحة. يمكن بعدها استدعاء `StartSession`.
-يستخدم الجهاز نفس الـID والتوكن بعد إعادة التشغيل أو إعادة الاتصال؛ لا يسجّل كارت جديدة لكل جلسة.
+## 3. Connecting & Managing Fleet Carts
 
-التفاصيل وأسماء الأوامر والباراميترز والردود موجودة في [عقد الـCart Hub](cart-signalr.md).
-سيناريوهات تحديث الجلسة موضحة في [الجلسات والتحديثات الحية](session-realtime.md).
+After manual provisioning, configure the device with the server URL, `cartId`, and `hardwareToken`, then invoke `JoinCartGroup(cartId, hardwareToken)` on `/hubs/cart`. A `null` return means the cart joined cleanly with no open session and is ready for `StartSession`.
 
-## إدارة أسطول العربات والتليمتري (HTTP)
-
-كل عمليات العربات تحت `/api/v1/carts`:
-
-- `POST /api/v1/carts`: تسجيل عربة جديدة يدويًا (`Admin`).
-- `GET /api/v1/carts`: عرض أسطول العربات مع فلاتر (`Staff` / `Admin`).
-- `GET /api/v1/carts/{cartId}`: تفاصيل عربة واحدة (`Staff` / `Admin`).
-- `PATCH /api/v1/carts/{cartId}/status`: تغيير حالة العربة (`Staff` / `Admin`).
-- `GET /api/v1/carts/{cartId}/session`: الجلسة المفتوحة على العربة (`Staff` / `Admin`).
-- `PATCH /api/v1/carts/{cartId}/telemetry`: إرسال تليمتري العربة بهيدر `X-Cart-Token`.
+- **Fleet management, status toggling, HTTP telemetry, battery rules, `CartUpdated`, and offline presence:** [cart-fleet.md](cart-fleet.md)
+- **Full `/hubs/cart` device and dashboard command contract:** [cart-signalr.md](cart-signalr.md)
+- **Session HTTP reads and live updates:** [session-realtime.md](session-realtime.md)

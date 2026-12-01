@@ -1,54 +1,54 @@
-# تشغيل SARE Backend وقاعدة البيانات عبر Docker
+# Running SARE Backend & PostgreSQL with Docker
 
-هذا الدليل يشرح أسرع طريقة لتشغيل الباك إند وPostgreSQL لكل أعضاء الفريق (فرونت، هاردوير، باك إند) بأمر واحد فقط.
+This guide covers the fastest way to spin up the SARE API and PostgreSQL for every team member (frontend, hardware, and backend) with a single command.
 
 ---
 
-## 1. لفريق الفرونت والهاردوير (بدون تثبيت .NET SDK أو PostgreSQL أو Build محلي!)
+## 1. Frontend & Hardware Teams (No .NET SDK, PostgreSQL, or Local Build)
 
-كل اللي تحتاجه هو تثبيت **Docker Desktop** فقط، ثم تشغيل ملف `docker-compose.prebuilt.yml` (يسحب صورة الباك إند المبنية مسبقًا من GitHub Container Registry `ghcr.io` — وتدعم Windows/Linux x64 وMac Apple Silicon وRaspberry Pi ARM64):
+Install **Docker Desktop** only, then run `docker-compose.prebuilt.yml` to pull the prebuilt multi-arch image from GitHub Container Registry (`ghcr.io` — supports Windows/Linux x64, Mac Apple Silicon, and Raspberry Pi ARM64):
 
 ```powershell
-# من جذر المستودع (أو حتى بتحميل ملف docker-compose.prebuilt.yml وحده!)
+# From the repository root (or even with docker-compose.prebuilt.yml alone)
 docker compose -f docker-compose.prebuilt.yml pull
 docker compose -f docker-compose.prebuilt.yml up -d
 ```
 
-خلال ثوانٍ:
-- قاعدة البيانات PostgreSQL 16 تقوم وتطبّق جميع الـ **Migrations** تلقائيًا.
-- يتم زرع الأدمن الافتراضي (`admin@sare.com` / `Admin@123456`) ومنتجات التجربة والـ 7 طرق دفع تلقائيًا.
-- **الـ API وSwagger UI:** `http://localhost:5000/swagger`
+Within seconds:
+- PostgreSQL 16 starts and applies all **EF Core migrations** automatically.
+- The default admin (`admin@sare.com` / `Admin@123456`), demo products, and 7 built-in payment methods are seeded automatically.
+- **API & Swagger UI:** `http://localhost:5000/swagger`
 - **Health Check:** `http://localhost:5000/health`
-- **تطبيق الكشك (`sare_kiosk.exe`):** يشتغل مباشرة مع `http://localhost:5000` بدون أي إعدادات إضافية!
+- **Kiosk App (`sare_kiosk.exe`):** Connects directly to `http://localhost:5000` with zero extra configuration.
 
-> **ملاحظة لصاحب المستودع أول مرة بعد النشر على `ghcr.io`:**
-> بعد أول تشغيل لـ Workflow `Publish SARE Backend Docker Image`، ادخل على **Packages ← `sare-api` ← Package settings** على GitHub وتأكد أن الصلاحية **Public** (أو مربوطة بالـ repo)، عشان أعضاء التيم يسحبوا الصورة مباشرة بدون الحاجة لـ `docker login ghcr.io`.
+> **First-time repository owner note for `ghcr.io`:**
+> After the first run of the `Publish SARE Backend Docker Image` GitHub Action, open **Packages -> `sare-api` -> Package settings** on GitHub and set visibility to **Public** (or link it to the repository) so teammates can pull the image without running `docker login ghcr.io`.
 
 ---
 
-## 2. لفريق الباك إند (البناء والتجربة من الكود المحلي)
+## 2. Backend Team (Build & Run from Local Source)
 
 ```powershell
-# بناء وتشغيل الكود المحلي + PostgreSQL
+# Build and start local API + PostgreSQL
 docker compose up --build -d
 
-# متابعة السجلات
+# Follow API logs
 docker compose logs -f api
 
-# تشغيل pgAdmin أيضًا لفتح الداتابيز من المتصفح (http://localhost:5050)
+# Also start pgAdmin (http://localhost:5050)
 docker compose --profile tools up -d
 
-# إيقاف الحاويات مع الاحتفاظ بالبيانات
+# Stop containers while preserving database data
 docker compose down
 
-# إيقاف الحاويات ومسح الداتابيز والصور للبدء من الصفر
+# Stop containers and wipe database volumes + uploaded images for a clean reset
 docker compose down -v
 ```
 
-لتخصيص البورتات أو كلمات المرور أو الأسرار، انسخ `.env.example` إلى `.env` وعدّل القيم كما تشاء.
+To customize ports, passwords, or secrets, copy `.env.example` to `.env` and edit the values.
 
 ---
 
-## 3. توصيل Admin Frontend لاحقًا
+## 3. Connecting an Admin Web Frontend Later
 
-عند إضافة مشروع لوحة الأدمن داخل `frontend/sare_admin` مع `Dockerfile`، أزل التعليق عن خدمة `admin-web` في `docker-compose.yml` ليعمل مع `api` و`db` بنفس أمر `docker compose up -d`.
+When adding an admin web dashboard under `frontend/sare_admin` with a `Dockerfile`, uncomment the `admin-web` service in `docker-compose.yml` to launch it alongside `api` and `db` with `docker compose up -d`.

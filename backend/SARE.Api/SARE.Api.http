@@ -7,6 +7,24 @@
 @optionId = replace-with-id-from-option-create-response
 @valueId = replace-with-id-from-value-create-response
 @variantId = replace-with-id-from-variant-create-response
+@cartId = replace-with-cart-id
+@cartToken = replace-with-cart-hardware-token
+@sessionId = replace-with-session-id
+@shelfId = replace-with-shelf-id
+@shelfToken = replace-with-shelf-hardware-token
+
+### Auth: login as default development admin
+POST {{baseUrl}}/api/v1/auth/login
+Content-Type: application/json
+
+{
+  "email": "admin@sare.com",
+  "password": "Admin@123456"
+}
+
+### Auth: current user profile
+GET {{baseUrl}}/api/v1/auth/me
+Authorization: Bearer {{adminToken}}
 
 ### User: list categories without a token
 GET {{baseUrl}}/api/v1/categories?page=1&pageSize=20
@@ -249,6 +267,80 @@ Authorization: Bearer {{adminToken}}
 ### Dashboard: complete catalog counters
 GET {{baseUrl}}/api/v1/dashboard/summary
 Authorization: Bearer {{staffToken}}
+
+### Dashboard: smart shelves counters
+GET {{baseUrl}}/api/v1/dashboard/shelves/summary
+Authorization: Bearer {{staffToken}}
+
+### Dashboard: smart carts fleet counters
+GET {{baseUrl}}/api/v1/dashboard/carts/summary
+Authorization: Bearer {{staffToken}}
+
+### Carts (Admin): register a new cart
+POST {{baseUrl}}/api/v1/carts
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "swVersion": "pi-v1"
+}
+
+### Carts (Staff/Admin): list cart fleet
+GET {{baseUrl}}/api/v1/carts
+Authorization: Bearer {{staffToken}}
+
+### Carts (Staff/Admin): update cart status (0 = Active, 1 = Disabled)
+PATCH {{baseUrl}}/api/v1/carts/{{cartId}}/status
+Authorization: Bearer {{staffToken}}
+Content-Type: application/json
+
+{
+  "status": 0
+}
+
+### Carts (Hardware): send cart telemetry
+PATCH {{baseUrl}}/api/v1/carts/{{cartId}}/telemetry
+X-Cart-Token: {{cartToken}}
+Content-Type: application/json
+
+{
+  "batteryPct": 85,
+  "swVersion": "pi-v1"
+}
+
+### Sessions (Staff/Admin): list all sessions
+GET {{baseUrl}}/api/v1/sessions
+Authorization: Bearer {{staffToken}}
+
+### Sessions (Staff/Admin): get session details
+GET {{baseUrl}}/api/v1/sessions/{{sessionId}}
+Authorization: Bearer {{staffToken}}
+
+### Shelves (Admin): register a new shelf
+POST {{baseUrl}}/api/v1/shelves
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "label": "Aisle 1 - Chips",
+  "lowStockThreshold": 3,
+  "swVersion": "esp32-v1"
+}
+
+### Shelves (Staff/Admin): list shelves
+GET {{baseUrl}}/api/v1/shelves?page=1&pageSize=20
+Authorization: Bearer {{staffToken}}
+
+### Shelves (Hardware): send shelf telemetry
+PATCH {{baseUrl}}/api/v1/shelves/{{shelfId}}/telemetry
+X-Shelf-Token: {{shelfToken}}
+Content-Type: application/json
+
+{
+  "currentWeightG": 500,
+  "batteryPct": 92,
+  "swVersion": "esp32-v1"
+}
 
 ### Payments: list available public payment methods
 GET {{baseUrl}}/api/v1/payment-methods?channel=kiosk

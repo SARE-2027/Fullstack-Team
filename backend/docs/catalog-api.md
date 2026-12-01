@@ -1,99 +1,111 @@
-# Catalog API — دليل التيم
+# Catalog API — Team Guide
 
-كل الشغل موجود داخل `backend` على .NET 10 وPostgreSQL. المسارات تبدأ بـ`/api/v1`، من غير كلمة `catalog` في الـURL.
+All catalog endpoints run on .NET 10 + PostgreSQL under `/api/v1/...` (without a `/catalog` URL prefix or role prefixes).
 
-## الصلاحيات
+## Access & Policies
 
-| المسار | مين يستخدمه؟ | البيانات |
-|---|---|---|
-| `/api/v1/...` (GET عامة) | الزائر والعميل والموظف والأدمن | قراءة عامة؛ المنتجات والفاريانتس المتاحة فقط |
-| `/api/v1/.../manage` (GET) | `Staff` و`Admin` (Policy: `Staff`) | قراءة تشغيلية، تشمل التصنيفات والمنتجات والفاريانتس غير المفعلة |
-| `POST / PUT / PATCH / DELETE` على `/api/v1/...` | `Admin` (Policy: `Admin`) | إدارة الكتالوج بالكامل |
-| `/api/v1/dashboard/...` | `Staff` و`Admin` (Policy: `Staff`) | العدادات التشغيلية |
+| Surface | Policy / Access | Data Visibility |
+| --- | --- | --- |
+| Public `GET /api/v1/...` | `[AllowAnonymous]` (everyone) | Storefront read: active, available products and variants only |
+| Managed `GET /api/v1/.../manage` | `Staff` (`Staff` + `Admin`) | Operational read: includes inactive products/variants and product counts |
+| Mutations (`POST`, `PUT`, `PATCH`, `DELETE`) | `Admin` (`Admin` only) | Full catalog management |
+| `/api/v1/dashboard/*` | `Staff` (`Staff` + `Admin`) | Operational summary counters |
 
-السياسات المركزية هي `Staff` (`Admin` + `Staff`) و`Admin` (`Admin` فقط). تسجيل الدخول وإصدار التوكن موجودان تحت `/api/v1/auth`، وأدوار Identity هي `Customer/Staff/Admin`. خطوات تسجيل الدخول موضحة في [التصنيفات](catalog-categories.md).
+Authorization is governed centrally by `AuthorizationPolicies.Staff` and `AuthorizationPolicies.Admin`. Login and JWT issuance live under `/api/v1/auth` — see [auth.md](auth.md).
 
-## التصنيفات
+---
 
-| Method | Endpoint |
-|---|---|
-| GET | `/categories` |
-| GET | `/categories/{categoryId}` |
-| GET | `/categories/manage` |
-| GET | `/categories/{categoryId}/manage` |
-| POST | `/categories` |
-| PUT, DELETE | `/categories/{categoryId}` |
+## Categories
 
-القراءة العامة ترجع المعرف والاسمين. قراءة الإدارة (`/manage`) تضيف عدد المنتجات. البحث والصفحات متاحان. حذف تصنيف فيه أي منتجات يرجع `409`؛ انقل المنتجات أولًا، حتى لو كانت غير مفعلة. [التفاصيل](catalog-categories.md).
+| Method | Endpoint | Policy |
+| --- | --- | --- |
+| `GET` | `/api/v1/categories` | Public |
+| `GET` | `/api/v1/categories/{categoryId}` | Public |
+| `GET` | `/api/v1/categories/manage` | `Staff` |
+| `GET` | `/api/v1/categories/{categoryId}/manage` | `Staff` |
+| `POST` | `/api/v1/categories` | `Admin` |
+| `PUT`, `DELETE` | `/api/v1/categories/{categoryId}` | `Admin` |
 
-## المنتجات
+Public reads return ID and both names; `/manage` adds `productCount`. Search and pagination are supported on both. Deleting a category that still holds any products (even inactive ones) returns `409 Conflict`; move products first. Details: [catalog-categories.md](catalog-categories.md).
 
-| Method | Endpoint |
-|---|---|
-| GET | `/products` |
-| GET | `/products/{productId}` |
-| GET | `/products/manage` |
-| GET | `/products/{productId}/manage` |
-| POST | `/products` |
-| PUT | `/products/{productId}` |
-| PATCH | `/products/{productId}/status` |
+---
 
-القوائم تدعم البحث بالاسم أو الباركود، فلتر التصنيف، الصفحات، والترتيب. قوائم الموظف والأدمن (`/manage`) تضيف فلتر الحالة. قراءة المنتج تشمل خياراته وقيمه وفاريانتس حسب الصلاحية. المنتج يظهر للعامة إذا كان مفعلًا وعنده فاريانت مفعل واحد على الأقل. تعطيل المنتج يحافظ على سطور الفواتير. [التفاصيل](catalog-products.md).
+## Products
 
-## الخيارات وقيمها
+| Method | Endpoint | Policy |
+| --- | --- | --- |
+| `GET` | `/api/v1/products` | Public |
+| `GET` | `/api/v1/products/{productId}` | Public |
+| `GET` | `/api/v1/products/manage` | `Staff` |
+| `GET` | `/api/v1/products/{productId}/manage` | `Staff` |
+| `POST` | `/api/v1/products` | `Admin` |
+| `PUT` | `/api/v1/products/{productId}` | `Admin` |
+| `PATCH` | `/api/v1/products/{productId}/status` | `Admin` |
 
-Base: `/products/{productId}/options`.
+Listings support name/barcode search, category filter, sorting, and pagination; `/manage` listings also support `isActive` filtering. A product is publicly visible only when active and backed by at least one active variant. Deactivating a product preserves historical invoice lines. Details: [catalog-products.md](catalog-products.md).
 
-| Method | Relative endpoint |
-|---|---|
-| GET | `/` (عام) — `/manage` (تشغيلي) |
-| GET | `/{optionId}` (عام) — `/{optionId}/manage` (تشغيلي) |
-| POST | `/` — `/with-values` |
-| PUT, DELETE | `/{optionId}` |
-| GET | `/{optionId}/values` (عام) — `/{optionId}/values/manage` (تشغيلي) |
-| GET | `/{optionId}/values/{valueId}` (عام) — `/{optionId}/values/{valueId}/manage` (تشغيلي) |
-| POST | `/{optionId}/values` |
-| PUT, DELETE | `/{optionId}/values/{valueId}` |
+---
 
-القراءة العامة تعرض الخيارات والقيم المستخدمة في فاريانتس متاحة، وقراءة `/manage` (للموظف والأدمن) تشمل كل الخيارات والقيم. حذف خيار أو قيمة مستخدمة في أي فاريانت يرجع `409`، حتى لو الفاريانت غير مفعل. حذف الخيار غير المستخدم يحذف قيمه معه. [التفاصيل](catalog-options.md).
+## Options & Values
 
-## الفاريانتس والباركود
+Base: `/api/v1/products/{productId}/options`
 
-مسارات القراءة العامة تحت `/api/v1/...` ومسارات القراءة التشغيلية (`staff` و`admin`) تضيف `/manage`:
+| Method | Relative Endpoint | Policy |
+| --- | --- | --- |
+| `GET` | `/` (public) · `/manage` (operational) | Public / `Staff` |
+| `GET` | `/{optionId}` (public) · `/{optionId}/manage` (operational) | Public / `Staff` |
+| `POST` | `/` · `/with-values` | `Admin` |
+| `PUT`, `DELETE` | `/{optionId}` | `Admin` |
+| `GET` | `/{optionId}/values` (public) · `/{optionId}/values/manage` (operational) | Public / `Staff` |
+| `GET` | `/{optionId}/values/{valueId}` (public) · `/{optionId}/values/{valueId}/manage` (operational) | Public / `Staff` |
+| `POST` | `/{optionId}/values` | `Admin` |
+| `PUT`, `DELETE` | `/{optionId}/values/{valueId}` | `Admin` |
 
-| Method | Public endpoint | Managed endpoint |
-|---|---|---|
-| GET | `/variants` | `/variants/manage` |
-| GET | `/variants/{variantId}` | `/variants/{variantId}/manage` |
-| GET | `/variants/by-barcode/{barcode}` | `/variants/by-barcode/{barcode}/manage` |
-| GET | `/variants/by-barcode?barcode=...` | `/variants/by-barcode/manage?barcode=...` |
-| GET | `/products/{productId}/variants` | `/products/{productId}/variants/manage` |
+Public reads expose only options and values used by active variants of an available product; `/manage` reads return all options and values. Deleting any option or value referenced by a variant (including inactive ones) returns `409 Conflict`. Deleting an unused option cascades to its values. Details: [catalog-options.md](catalog-options.md).
 
-استخدم صيغة query للباركود لو يحتوي رموزًا مثل `/`، مع URL encoding.
+---
 
-| Method | Write endpoint (Admin) |
-|---|---|
-| POST | `/products/{productId}/variants` |
-| PUT | `/products/{productId}/variants/{variantId}` |
-| PATCH | `/products/{productId}/variants/{variantId}/status` |
+## Variants & Barcode Lookup
 
-الباركود فريد على مستوى الكتالوج، حتى للفاريانتس غير المفعلة. السعر بوحدة القرش، والوزن بالجرام. اختيار قيم الخيارات يتم في طلب إنشاء/تعديل الفاريانت، بقيمة واحدة كحد أقصى لكل خيار، وكل القيم لازم تكون من نفس المنتج. القائمة الفارغة مسموحة. الربط يتحدث داخل نفس عملية الحفظ. لا توجد كتابة مستقلة لجدول الربط. [التفاصيل](catalog-variants.md).
+| Method | Public Endpoint | Managed Endpoint (`Staff`) |
+| --- | --- | --- |
+| `GET` | `/api/v1/variants` | `/api/v1/variants/manage` |
+| `GET` | `/api/v1/variants/{variantId}` | `/api/v1/variants/{variantId}/manage` |
+| `GET` | `/api/v1/variants/by-barcode/{barcode}` | `/api/v1/variants/by-barcode/{barcode}/manage` |
+| `GET` | `/api/v1/variants/by-barcode?barcode=...` | `/api/v1/variants/by-barcode/manage?barcode=...` |
+| `GET` | `/api/v1/products/{productId}/variants` | `/api/v1/products/{productId}/variants/manage` |
 
-## الصور والداشبورد
+Use the query-string barcode form with URL encoding when barcodes contain characters such as `/`.
 
-| Method | Endpoint | الاستخدام |
-|---|---|---|
-| POST | `/products/{productId}/image` | رفع/استبدال صورة، multipart field `file` |
-| DELETE | `/products/{productId}/image` | إزالة الصورة |
-| GET | `/product-images/{fileName}` | قراءة صورة محلية عامة |
-| GET | `/dashboard/products/summary` | ملخص المنتجات |
-| GET | `/dashboard/summary` | ملخص التصنيفات والمنتجات والفاريانتس والخيارات |
+| Method | Write Endpoint | Policy |
+| --- | --- | --- |
+| `POST` | `/api/v1/products/{productId}/variants` | `Admin` |
+| `PUT` | `/api/v1/products/{productId}/variants/{variantId}` | `Admin` |
+| `PATCH` | `/api/v1/products/{productId}/variants/{variantId}/status` | `Admin` |
 
-[تفاصيل الصور](catalog-images.md) — [تفاصيل العدادات](catalog-dashboard.md).
+Barcodes are globally unique across the catalog, including inactive variants. Prices are stored in minor currency units (piasters) and weights in grams. Option value associations are submitted inside variant `POST`/`PUT` (`optionValueIds`, at most one value per option from the same product; empty list allowed) and saved atomically. Details: [catalog-variants.md](catalog-variants.md).
 
-## التشغيل والتحقق
+---
 
-من جذر المشروع:
+## Product Images & Dashboard
+
+| Method | Endpoint | Policy | Purpose |
+| --- | --- | --- | --- |
+| `POST` | `/api/v1/products/{productId}/image` | `Admin` | Upload or replace product image (`multipart/form-data`, field `file`, max 5 MiB) |
+| `DELETE` | `/api/v1/products/{productId}/image` | `Admin` | Remove product image (`204`) |
+| `GET` | `/api/v1/product-images/{fileName}` | Public | Read locally stored product image |
+| `GET` | `/api/v1/dashboard/summary` | `Staff` | Complete catalog counters |
+| `GET` | `/api/v1/dashboard/products/summary` | `Staff` | Product-only counters |
+| `GET` | `/api/v1/dashboard/shelves/summary` | `Staff` | Smart shelf counters |
+| `GET` | `/api/v1/dashboard/carts/summary` | `Staff` | Smart cart fleet counters |
+
+Details: [catalog-images.md](catalog-images.md) · [catalog-dashboard.md](catalog-dashboard.md).
+
+---
+
+## Local Run & Verification
+
+From the repository root:
 
 ```powershell
 dotnet restore backend/SARE.sln
@@ -102,12 +114,8 @@ dotnet run --project backend/SARE.Api
 dotnet test backend/SARE.sln
 ```
 
-راجع [ملاحظات الدمج وتاريخ migrations](integration-startup.md) قبل تحديث قاعدة موجودة من فرع قديم. اضبط `ConnectionStrings:Database` باستخدام User Secrets أو `ConnectionStrings__Database` للاتصال بقاعدة PostgreSQL. إصدار التوكن والتحقق منه يستخدمان إعدادات `Jwt`. اضبط `ProductImages__StoragePath` على مجلد دائم قابل للكتابة؛ احفظه مع نسخة قاعدة البيانات الاحتياطية. كل feature لها commit مستقل على `codex/catalog-feature`، والدمج موجود على `codex/integration-startup`.
-
-طلبات جاهزة في [SARE.Api.http](../SARE.Api/SARE.Api.http). استبدل IDs والتوكنات الموجودة في أول الملف بالنتائج الفعلية. الطلبات أمثلة مستقلة؛ لتجربة الرحلة كاملة، أنشئ التصنيف ثم المنتج ثم الخيار والقيمة ثم الفاريانت، واترك المنتج والفاريانت مفعلين أثناء تجربة القراءة العامة.
-
-POST يرجع `201` و`Location` لإنشاء التصنيفات والمنتجات والخيارات والقيم والفاريانتس؛ رفع الصورة يرجع `200`. PUT/PATCH يرجعان `200`، وDELETE الناجح يرجع `204`. أخطاء البيانات `400`، المصادقة `401`، الصلاحيات `403`، العناصر غير الموجودة `404`، التعارضات `409`، والصورة الأكبر من الحد `413`. الأخطاء بصيغة Problem Details. الأسماء والقيم تتنظف من المسافات؛ حدود الأطوال موضحة في مستند كل feature.
-
-تعديلات المنتج وتوابعه تحدث `updatedAt` تلقائيًا، والتعديل المتزامن أثناء معالجة الطلب يرجع `409` ويُلغي حفظ العملية بالكامل. عدّل البيانات بعد إعادة تحميلها عند التعارض. هذا الفحص يحمي الكتابات المتزامنة أثناء الطلب؛ لا يوجد حاليًا بروتوكول ETag/If-Match لمنع إرسال بيانات من شاشة قديمة.
-
-اختبارات التكامل تستخدم SQLite مع توكنات JWT موقعة فعلًا، وتفحص الصلاحيات والحفظ والعلاقات والبحث والتعطيل والصور والعدادات. اختبار التعارض يستخدم تعديلًا فعليًا في قاعدة الاختبار؛ بعض استثناءات PostgreSQL تُحاكى. تشغيل migrations والاستعلامات على PostgreSQL فعلي يظل مطلوبًا في بيئة التيم.
+- Configure `ConnectionStrings:Database` (User Secrets or `ConnectionStrings__Database`) for PostgreSQL and `Jwt:*` settings for JWT signing/validation.
+- Configure `ProductImages:StoragePath` (`ProductImages__StoragePath`) to a persistent writable directory and back it up alongside PostgreSQL.
+- Ready-to-run HTTP examples are in [SARE.Api.http](../SARE.Api/SARE.Api.http).
+- **Conventions & Status Codes:** `POST` returns `201 Created` + `Location` (image upload returns `200`); `PUT`/`PATCH` return `200 OK`; `DELETE` returns `204 No Content`. Errors use Problem Details: `400` validation, `401` unauthenticated, `403` forbidden, `404` not found, `409` conflict/concurrency, `413` payload too large.
+- **Optimistic Concurrency:** Any edit to a product or its children updates `updatedAt` (used as an optimistic concurrency token). Concurrent edits during request execution return `409 Conflict` and roll back the entire operation cleanly.

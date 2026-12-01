@@ -8,13 +8,13 @@ Users and guests can read categories through `GET /api/v1/categories` and `GET /
 
 ## Management endpoints
 
-| Method | Route | Success | Behavior |
-| --- | --- | --- | --- |
-| GET | `/manage` | `200` | Search, pagination, and product count per category. |
-| GET | `/{categoryId}/manage` | `200` | Category details with product count. |
-| POST | `/` | `201` | Create a category; response includes a `Location` header pointing to `/{categoryId}/manage`. |
-| PUT | `/{categoryId}` | `200` | Replace both category names. |
-| DELETE | `/{categoryId}` | `204` | Delete only when there are no products in the category. |
+| Method | Route | Policy | Success | Behavior |
+| --- | --- | --- | --- | --- |
+| GET | `/manage` | `Staff` (`Staff` / `Admin`) | `200` | Search, pagination, and product count per category. |
+| GET | `/{categoryId}/manage` | `Staff` (`Staff` / `Admin`) | `200` | Category details with product count. |
+| POST | `/` | `Admin` | `201` | Create a category; response includes a `Location` header pointing to `/{categoryId}/manage`. |
+| PUT | `/{categoryId}` | `Admin` | `200` | Replace both category names. |
+| DELETE | `/{categoryId}` | `Admin` | `204` | Delete only when there are no products in the category. |
 
 ## User endpoints
 

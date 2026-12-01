@@ -35,8 +35,15 @@ the exact positional order used by the client's `invoke` call.
 | RequestStaff | sessionId, CartAuditCommand. | Records a help request, freezes accounting and publishes the full session. [Staff contract](cart-staff-audit.md). |
 | RemoveSessionItem | sessionId, itemId from invoice items. | Full session; removal intent only. |
 | CancelItemRemoval | sessionId, itemId. | Full session; clears removal intent. |
-| UpdateCartTelemetry | `{ batteryPct?, swVersion?, status? }`. Battery 0..100, version max 32, status Active=0/Disabled=1. | cartId, status, batteryPct, nextReportIntervalSeconds, acknowledgedAt. |
+| UpdateCartTelemetry | `{ batteryPct?, swVersion?, status? }`. Battery 0..100, version max 32, status Active=0/Disabled=1. | cartId, status, batteryPct, nextReportIntervalSeconds, acknowledgedAt. See [cart-fleet.md](cart-fleet.md). |
 | CloseSession | sessionId. | Full closed session. Pending mass, unresolved exits, staff review, missing Inside weights and removal requests block closure. |
+| GetPaymentMethods | sessionId. | `AvailablePaymentMethodsResponse` for the kiosk channel (including attached customer wallet balance). |
+| InitiatePayment | sessionId, `InitiatePaymentRequest`. | `PaymentInitiationResponse` (transaction + updated session). See [payments.md](payments.md). |
+| SubmitTransferProof | sessionId, paymentId, `SubmitTransferProofRequest`. | Updated `PaymentTransactionResponse` with transfer sender proof. |
+| CancelPayment | sessionId, paymentId. | Cancelled `PaymentTransactionResponse` so shopping can continue. |
+| GetSessionPayment | sessionId. | Latest `PaymentTransactionResponse` for the session, or null. |
+| CreateSessionClaimCode | sessionId. | `SessionClaimCodeResponse` (HMAC-SHA256 signed QR code valid 5 minutes for mobile claim). |
+| AttachCustomer | sessionId, nfcUid. | Full `CartSummaryResponse` with the NFC-identified customer attached mid-session. |
 | LeaveCartGroup | cartId. | No result; removes subscriptions and command access for the bound cart. |
 
 RegisterCart is anonymous but works only while an admin has opened registration
@@ -44,29 +51,31 @@ RegisterCart is anonymous but works only while an admin has opened registration
 fails with REGISTRATION_CLOSED. It does not join the cart. Unprovisioned/invalid credentials cannot read a
 cart's session. Replaced credentials cannot continue issuing commands.
 
-## Admin/dashboard subscriptions
+## Staff/Admin dashboard subscriptions
 
 These use the connection's JWT and do not require a device join. Configure
 `accessTokenFactory` or the client's equivalent.
 
 | Method | Arguments | Policy and result |
 | --- | --- | --- |
-| JoinSessionsGroup | None. | Staff/Admin (`Staff` policy); subscribes to SessionUpdated for all carts. Initial collection: GET /api/v1/sessions. |
-| LeaveSessionsGroup | None. | Staff/Admin (`Staff` policy); unsubscribes from all-session updates. |
-| SetCartRegistrationOpen | open (bool). | Admin; opens/closes anonymous RegisterCart and returns the new state. In-memory, closed by default. |
-| GetCartRegistrationOpen | None. | Admin; returns whether RegisterCart is currently open. |
+| JoinSessionsGroup | None. | Staff/Admin (`Staff` policy); subscribes to `SessionUpdated` and `CartUpdated` for all carts. Initial collections: `GET /api/v1/sessions` and `GET /api/v1/carts`. |
+| LeaveSessionsGroup | None. | Staff/Admin (`Staff` policy); unsubscribes from all-session and fleet updates. |
+| JoinCashierQueueGroup | None. | Staff/Admin (`Staff` policy); subscribes to live `CashierPaymentUpdated` and `TransferNotificationReceived` events. |
+| LeaveCashierQueueGroup | None. | Staff/Admin (`Staff` policy); unsubscribes from cashier queue events. |
+| SetCartRegistrationOpen | open (bool). | Admin (`Admin` policy); opens/closes anonymous `RegisterCart` and returns the new state. In-memory, closed by default. |
+| GetCartRegistrationOpen | None. | Admin (`Admin` policy); returns whether `RegisterCart` is currently open. |
 
-Apart from the registration toggle, administrative mutations use **HTTP endpoints only**. The hub has no administrator
-recount methods, even when connected with an Admin JWT. Admin role
-checks here protect subscription to all sessions; devices need their hardware
-credential and bound session, not a customer JWT or an Admin role.
+Apart from the registration toggle, staff/admin mutations use **HTTP endpoints only**. The hub has no staff/admin
+recount methods, even when connected with a Staff or Admin JWT. Role policies
+here protect subscription to all sessions and cashier updates; devices need their hardware
+credential and bound session, not a customer JWT or a Staff/Admin role.
 
-For administrative operations under `/api/v1/sessions/{sessionId}`, use
+For operational audit commands under `/api/v1/sessions/{sessionId}` (`Staff` policy), use
 `POST audit/start`, `audit/remove-item`, `audit/commit`,
 and `staff-request`. Exact bodies, scanner routing
 and approval procedure: [cart-staff-audit.md](cart-staff-audit.md).
-They publish the same SessionUpdated after saving. Device audit reports add
-`auditId` to the usual CartMovementRequest.
+They publish the same `SessionUpdated` after saving. Device audit reports add
+`auditId` to the usual `CartMovementRequest`.
 
 ## Reply versus event
 
