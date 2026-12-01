@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
+using SARE.Application.Common.Security;
 using SARE.Domain.Catalog;
 using SARE.Domain.Enums;
 using SARE.Domain.Payments;
@@ -14,10 +15,15 @@ public sealed class DbInitializer(
     UserManager<User> userManager,
     AppDbContext dbContext,
     IConfiguration configuration,
-    ILogger<DbInitializer> logger)
+    ILogger<DbInitializer> logger,
+    TimeProvider? timeProvider = null)
 {
+    private DateTime UtcNow() => (timeProvider ?? TimeProvider.System).GetUtcNow().UtcDateTime;
+
     public async Task SeedAsync()
     {
+        var now = UtcNow();
+
         // 1. Seed Roles
         foreach (var roleName in UserRoles.All)
         {
@@ -47,7 +53,7 @@ public sealed class DbInitializer(
                 UserName = adminEmail.ToLowerInvariant(),
                 EmailConfirmed = true,
                 IsActive = true,
-                CreatedAt = DateTime.UtcNow
+                CreatedAt = now
             };
 
             var createResult = await userManager.CreateAsync(admin, adminPassword);
@@ -63,44 +69,211 @@ public sealed class DbInitializer(
             }
         }
 
-        // 3. Seed Demo Retail Catalog & Carts
-        if (!await dbContext.Categories.AnyAsync())
+        var devCartToken = configuration["DefaultCart:HardwareToken"];
+        var seedDemoData = configuration.GetValue<bool>("Database:SeedDemoData")
+            || !string.IsNullOrWhiteSpace(devCartToken);
+
+        // 3. Seed Demo Retail Catalog (7 SKUs aligned with sare_kiosk LocalSmartCartEngine)
+        if (seedDemoData)
         {
-            var cannedCategory = new Category { Id = Guid.NewGuid(), NameAr = "معلبات", NameEn = "Canned Goods" };
-            var beverageCategory = new Category { Id = Guid.NewGuid(), NameAr = "مشروبات", NameEn = "Beverages" };
-            var snacksCategory = new Category { Id = Guid.NewGuid(), NameAr = "سناكس", NameEn = "Snacks" };
+            await SeedDemoCatalogAsync(now);
+        }
 
-            dbContext.Categories.AddRange(cannedCategory, beverageCategory, snacksCategory);
+        // 4. Seed Demo Carts (CART_01 & CART-01) ONLY when DefaultCart:HardwareToken is configured
+        if (!string.IsNullOrWhiteSpace(devCartToken))
+        {
+            await SeedDemoCartsAsync(devCartToken.Trim(), now);
+        }
 
-            var tunaProduct = new Product { Id = Guid.NewGuid(), CategoryId = cannedCategory.Id, NameAr = "تونا صن شاين 180جم", NameEn = "Sunshine Tuna Chunk 180g", IsActive = true, UpdatedAt = DateTime.UtcNow };
-            var tunaVariant = new ProductVariant { Id = Guid.NewGuid(), ProductId = tunaProduct.Id, Barcode = "6223000123456", PriceMinor = 6500, WeightG = 180, IsActive = true, UpdatedAt = DateTime.UtcNow };
+        // 5. Seed Demo NFC Loyalty Customers with Customer role and initial wallet balance
+        if (seedDemoData)
+        {
+            await SeedDemoNfcCustomersAsync(now);
+        }
 
-            var juiceProduct = new Product { Id = Guid.NewGuid(), CategoryId = beverageCategory.Id, NameAr = "عصير جهينة بيور برتقال 1لتر", NameEn = "Juhayna Pure Orange Juice 1L", IsActive = true, UpdatedAt = DateTime.UtcNow };
-            var juiceVariant = new ProductVariant { Id = Guid.NewGuid(), ProductId = juiceProduct.Id, Barcode = "6223000654321", PriceMinor = 4500, WeightG = 1050, IsActive = true, UpdatedAt = DateTime.UtcNow };
+        // 6. Seed Default Payment Methods (adds missing codes only; preserves admin customizations)
+        await SeedDefaultPaymentMethodsAsync(dbContext, logger);
+    }
 
-            var biscuitProduct = new Product { Id = Guid.NewGuid(), CategoryId = snacksCategory.Id, NameAr = "بسكويت بسكريم كاكاو 80جم", NameEn = "Biskrem Cocoa Filled Biscuits 80g", IsActive = true, UpdatedAt = DateTime.UtcNow };
-            var biscuitVariant = new ProductVariant { Id = Guid.NewGuid(), ProductId = biscuitProduct.Id, Barcode = "6223000789012", PriceMinor = 1500, WeightG = 80, IsActive = true, UpdatedAt = DateTime.UtcNow };
+    private async Task SeedDemoCatalogAsync(DateTime now)
+    {
+        var existingBarcodes = await dbContext.ProductVariants.AsNoTracking()
+            .Select(v => v.Barcode)
+            .ToHashSetAsync(StringComparer.Ordinal);
 
-            dbContext.Products.AddRange(tunaProduct, juiceProduct, biscuitProduct);
-            dbContext.ProductVariants.AddRange(tunaVariant, juiceVariant, biscuitVariant);
+        var existingCategories = await dbContext.Categories
+            .ToDictionaryAsync(c => c.NameEn, StringComparer.OrdinalIgnoreCase);
 
-            if (!await dbContext.Carts.AnyAsync())
+        Category EnsureCategory(string nameAr, string nameEn)
+        {
+            if (existingCategories.TryGetValue(nameEn, out var existing))
+                return existing;
+
+            var created = new Category { Id = Guid.NewGuid(), NameAr = nameAr, NameEn = nameEn };
+            dbContext.Categories.Add(created);
+            existingCategories[nameEn] = created;
+            return created;
+        }
+
+        var demoItems = new (string CategoryAr, string CategoryEn, string NameAr, string NameEn, string Barcode, int PriceMinor, int WeightG)[]
+        {
+            ("معلبات", "Canned Goods", "تونا صن شاين قطع 180جم", "Sunshine Tuna Chunk 180g", "6223000123456", 6500, 180),
+            ("مشروبات", "Beverages", "عصير جهينة بيور برتقال 1لتر", "Juhayna Pure Orange Juice 1L", "6223000654321", 4500, 1050),
+            ("سناكس", "Snacks", "بسكويت بسكريم كاكاو 80جم", "Biskrem Cocoa Filled Biscuits 80g", "6223000789012", 1500, 80),
+            ("ألبان", "Dairy", "حليب المراعي كامل الدسم 1لتر", "Almarai Full Cream Milk 1L", "6223000111222", 4200, 1030),
+            ("قهوة ومشروبات", "Coffee & Tea", "بن أبو عوف تركي محوج 200جم", "Abu Auf Turkish Coffee 200g", "6223000333444", 12500, 200),
+            ("سناكس", "Snacks", "شيبسي تايجر جبنة متبلة 65جم", "Tiger Spiced Cheese Chips 65g", "6223000555666", 1500, 65),
+            ("خضار وفاكهة", "Fresh Produce", "موز بلدي طازج (500 جم)", "Fresh Organic Bananas (500g)", "6223000999000", 3500, 500)
+        };
+
+        var addedCount = 0;
+        foreach (var item in demoItems)
+        {
+            if (existingBarcodes.Contains(item.Barcode)) continue;
+
+            var category = EnsureCategory(item.CategoryAr, item.CategoryEn);
+            var product = new Product
+            {
+                Id = Guid.NewGuid(),
+                CategoryId = category.Id,
+                NameAr = item.NameAr,
+                NameEn = item.NameEn,
+                IsActive = true,
+                UpdatedAt = now
+            };
+            var variant = new ProductVariant
+            {
+                Id = Guid.NewGuid(),
+                ProductId = product.Id,
+                Barcode = item.Barcode,
+                PriceMinor = item.PriceMinor,
+                WeightG = item.WeightG,
+                IsActive = true,
+                UpdatedAt = now
+            };
+            dbContext.Products.Add(product);
+            dbContext.ProductVariants.Add(variant);
+            existingBarcodes.Add(item.Barcode);
+            addedCount++;
+        }
+
+        if (addedCount > 0)
+        {
+            await dbContext.SaveChangesAsync();
+            logger.LogInformation("Seeded {Count} demo catalog products.", addedCount);
+        }
+    }
+
+    private async Task SeedDemoCartsAsync(string rawHardwareToken, DateTime now)
+    {
+        var tokenHash = TokenHasher.HashToken(rawHardwareToken);
+        var changed = false;
+
+        foreach (var cartId in new[] { "CART_01", "CART-01" })
+        {
+            var cart = await dbContext.Carts.FirstOrDefaultAsync(c => c.Id == cartId);
+            if (cart is null)
             {
                 dbContext.Carts.Add(new SARE.Domain.Cart.Cart
                 {
-                    Id = "CART_01",
+                    Id = cartId,
+                    TokenHash = tokenHash,
                     Status = CartStatus.Active,
                     BatteryPct = 100,
-                    LastSeenAt = DateTime.UtcNow
+                    LastSeenAt = now
                 });
+                changed = true;
             }
-
-            await dbContext.SaveChangesAsync();
-            logger.LogInformation("Seeded demo catalog products and CART_01");
+            else if (string.IsNullOrWhiteSpace(cart.TokenHash))
+            {
+                cart.TokenHash = tokenHash;
+                changed = true;
+            }
         }
 
-        // 4. Seed Default Payment Methods (adds missing codes only; preserves admin customizations)
-        await SeedDefaultPaymentMethodsAsync(dbContext, logger);
+        if (changed)
+        {
+            await dbContext.SaveChangesAsync();
+            logger.LogInformation("Seeded demo carts CART_01 and CART-01 with configured hardware token.");
+        }
+    }
+
+    private async Task SeedDemoNfcCustomersAsync(DateTime now)
+    {
+        const int initialBalanceMinor = 50_000;
+        var currency = (configuration["Payments:DefaultCurrency"] ?? "EGP").Trim().ToUpperInvariant();
+        var defaultPassword = configuration["DefaultDemoCustomer:Password"] ?? "Customer@123456";
+
+        var demoCustomers = new (string Name, string Email, string NfcUid)[]
+        {
+            ("Ahmed Mohamed", "ahmed.nfc@sare.com", "04:A2:19:7C"),
+            ("Sara Ali", "sara.nfc@sare.com", "04:B8:44:2E"),
+            ("Omar Khaled", "omar.nfc@sare.com", "NFC-TEST")
+        };
+
+        foreach (var demo in demoCustomers)
+        {
+            var user = await dbContext.Users.FirstOrDefaultAsync(u => u.NfcUid == demo.NfcUid)
+                ?? await userManager.FindByEmailAsync(demo.Email);
+
+            if (user is null)
+            {
+                user = new User
+                {
+                    Id = Guid.NewGuid(),
+                    Name = demo.Name,
+                    Email = demo.Email,
+                    UserName = demo.Email,
+                    NfcUid = demo.NfcUid,
+                    EmailConfirmed = true,
+                    IsActive = true,
+                    CreatedAt = now
+                };
+
+                var createResult = await userManager.CreateAsync(user, defaultPassword);
+                if (!createResult.Succeeded)
+                {
+                    var errors = string.Join(", ", createResult.Errors.Select(e => e.Description));
+                    logger.LogWarning("Failed to seed demo NFC customer {NfcUid}: {Errors}", demo.NfcUid, errors);
+                    continue;
+                }
+            }
+            else if (string.IsNullOrWhiteSpace(user.NfcUid))
+            {
+                user.NfcUid = demo.NfcUid;
+                await userManager.UpdateAsync(user);
+            }
+
+            if (!await userManager.IsInRoleAsync(user, UserRoles.Customer))
+            {
+                await userManager.AddToRoleAsync(user, UserRoles.Customer);
+            }
+
+            var walletExists = await dbContext.UserWallets.AnyAsync(w => w.UserId == user.Id);
+            if (!walletExists)
+            {
+                dbContext.UserWallets.Add(new UserWallet
+                {
+                    UserId = user.Id,
+                    BalanceMinor = initialBalanceMinor,
+                    Currency = currency,
+                    UpdatedAtUtc = now
+                });
+                dbContext.WalletLedgerEntries.Add(new WalletLedgerEntry
+                {
+                    Id = Guid.NewGuid(),
+                    UserId = user.Id,
+                    EntryType = WalletLedgerEntryType.TopUpCash,
+                    AmountDeltaMinor = initialBalanceMinor,
+                    BalanceBeforeMinor = 0,
+                    BalanceAfterMinor = initialBalanceMinor,
+                    IdempotencyKey = $"seed-wallet:{demo.NfcUid}",
+                    Notes = "Initial demo wallet balance",
+                    CreatedAtUtc = now
+                });
+                await dbContext.SaveChangesAsync();
+            }
+        }
     }
 
     public static async Task SeedDefaultPaymentMethodsAsync(AppDbContext dbContext, ILogger? logger = null, CancellationToken ct = default)

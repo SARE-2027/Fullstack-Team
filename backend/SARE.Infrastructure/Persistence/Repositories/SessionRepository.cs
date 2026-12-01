@@ -9,8 +9,9 @@ using SARE.Application.Services.Payments;
 
 namespace SARE.Infrastructure.Persistence.Repositories;
 
-public class SessionRepository(AppDbContext db) : ISessionRepository
+public class SessionRepository(AppDbContext db, TimeProvider? timeProvider = null) : ISessionRepository
 {
+    private DateTime UtcNow() => (timeProvider ?? TimeProvider.System).GetUtcNow().UtcDateTime;
     public async Task<IReadOnlyList<CartSummaryResponse>> GetAllSummariesAsync(CancellationToken ct = default)
     {
         return await ReadSummariesAsync(db.Sessions.AsNoTracking(), ct);
@@ -74,7 +75,7 @@ public class SessionRepository(AppDbContext db) : ISessionRepository
             }
         ).ToListAsync(ct);
 
-        var now = DateTime.UtcNow;
+        var now = UtcNow();
         return rows.Select(row =>
         {
             var items = row.Items.Select(entry => new SessionItemDto(entry.Unit.Id, entry.Unit.VariantId,
@@ -136,6 +137,14 @@ public class SessionRepository(AppDbContext db) : ISessionRepository
 
     public async Task<Session?> GetByIdAsync(Guid sessionId, CancellationToken ct = default)
         => await db.Sessions.FirstOrDefaultAsync(s => s.Id == sessionId, ct);
+
+    public async Task<Dictionary<Guid, Session>> GetByIdsAsync(IReadOnlyCollection<Guid> sessionIds, CancellationToken ct = default)
+    {
+        if (sessionIds.Count == 0) return [];
+        return await db.Sessions.AsNoTracking()
+            .Where(s => sessionIds.Contains(s.Id))
+            .ToDictionaryAsync(s => s.Id, ct);
+    }
 
     public async Task<int> GetActiveItemsTotalAsync(Guid sessionId, CancellationToken ct = default)
     {

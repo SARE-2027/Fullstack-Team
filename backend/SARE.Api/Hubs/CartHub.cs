@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text;
 using Microsoft.AspNetCore.SignalR;
 using SARE.Application.Common.Interfaces;
 using SARE.Application.Common.Interfaces.Payments;
@@ -5,7 +7,6 @@ using SARE.Application.Common.Security;
 using Microsoft.AspNetCore.Authorization;
 using SARE.Api.Authorization;
 using SARE.Api.Services;
-using SARE.Domain.Users;
 using SARE.Application.DTOs.Cart;
 using SARE.Application.DTOs.Payments;
 using SARE.Application.Common.Exceptions;
@@ -24,7 +25,8 @@ public class CartHub(
     CartRegistrationGate registrationGate) : Hub
 {
     private const string CartConnectionKey = "AuthenticatedCart";
-    private sealed record CartConnection(string CartId, string HardwareToken);
+    private const string SessionAdminsJoinedKey = "SessionAdminsJoined";
+    private sealed record CartConnection(string CartId, string VerifiedTokenHash);
     public const string SessionAdminsGroup = "SessionAdmins";
     public const string CashierQueueGroup = "CashierQueue";
 
@@ -55,15 +57,25 @@ public class CartHub(
     public bool GetCartRegistrationOpen() => registrationGate.IsOpen;
 
     [Authorize(Policy = AuthorizationPolicies.Staff)]
-    public Task JoinSessionsGroup()
+    public async Task JoinSessionsGroup()
     {
-        return Groups.AddToGroupAsync(Context.ConnectionId, SessionAdminsGroup);
+        Context.Items[SessionAdminsJoinedKey] = true;
+        await Groups.AddToGroupAsync(Context.ConnectionId, SessionAdminsGroup);
+        if (Context.Items.TryGetValue(CartConnectionKey, out var value) && value is CartConnection connection)
+        {
+            await Groups.RemoveFromGroupAsync(Context.ConnectionId, SessionCartGroup(connection.CartId));
+        }
     }
 
     [Authorize(Policy = AuthorizationPolicies.Staff)]
-    public Task LeaveSessionsGroup()
+    public async Task LeaveSessionsGroup()
     {
-        return Groups.RemoveFromGroupAsync(Context.ConnectionId, SessionAdminsGroup);
+        Context.Items.Remove(SessionAdminsJoinedKey);
+        await Groups.RemoveFromGroupAsync(Context.ConnectionId, SessionAdminsGroup);
+        if (Context.Items.TryGetValue(CartConnectionKey, out var value) && value is CartConnection connection)
+        {
+            await Groups.AddToGroupAsync(Context.ConnectionId, SessionCartGroup(connection.CartId));
+        }
     }
 
     [Authorize(Policy = AuthorizationPolicies.Staff)]
@@ -78,42 +90,38 @@ public class CartHub(
         return Groups.RemoveFromGroupAsync(Context.ConnectionId, CashierQueueGroup);
     }
 
-    public async Task<CartSummaryResponse?> JoinCartGroup(string cartId, string? hardwareToken = null)
+    public Task<CartSummaryResponse?> JoinCartGroup(string cartId, string? hardwareToken = null) => ExecuteAsync(async () =>
     {
         if (string.IsNullOrWhiteSpace(cartId) || cartId.Length > 32)
             throw new HubException("INVALID_CART_ID: CartId is required and must not exceed 32 characters.");
 
-        var cart = await carts.GetByIdAsync(cartId);
-        if (cart is null)
-        {
-            throw new HubException($"العربة {cartId} غير مسجلة في النظام");
-        }
-
-        // Cart subscriptions require a provisioned hardware token, including for anonymous device clients.
-        if (string.IsNullOrWhiteSpace(cart.TokenHash) || string.IsNullOrWhiteSpace(hardwareToken)
+        // Uniform error for missing cart or invalid/missing token to prevent cart ID enumeration.
+        var cart = await carts.GetByIdAsync(cartId, Context.ConnectionAborted);
+        if (cart is null || string.IsNullOrWhiteSpace(cart.TokenHash) || string.IsNullOrWhiteSpace(hardwareToken)
             || !TokenHasher.VerifyToken(hardwareToken, cart.TokenHash))
         {
-            throw new HubException("رمز مصادقة العربة غير صالح للاتصال بالقناة");
+            throw new HubException("INVALID_CART_TOKEN: Cart credentials are not valid.");
         }
 
         if (Context.Items.TryGetValue(CartConnectionKey, out var previous) && previous is CartConnection connection)
             await LeaveCartGroup(connection.CartId);
 
         await Groups.AddToGroupAsync(Context.ConnectionId, $"cart_{cartId}");
-        // Staff and admins receive SessionUpdated through JoinSessionsGroup, avoiding overlapping recipients.
-        if (Context.User?.IsInRole(UserRoles.Admin) != true && Context.User?.IsInRole(UserRoles.Staff) != true)
+        // Avoid duplicate SessionUpdated/CartUpdated broadcasts if this connection already joined SessionAdmins.
+        if (!Context.Items.ContainsKey(SessionAdminsJoinedKey))
         {
             await Groups.AddToGroupAsync(Context.ConnectionId, SessionCartGroup(cartId));
         }
 
-        // Context.Items survives hub method calls; hub instances themselves are transient.
-        Context.Items[CartConnectionKey] = new CartConnection(cartId, hardwareToken);
+        // Context.Items survives hub method calls; store verified TokenHash instead of raw token.
+        Context.Items[CartConnectionKey] = new CartConnection(cartId, cart.TokenHash);
         // Subscribe first, then read, so a change during synchronization is also delivered.
         return await sessions.GetActiveSummaryByCartIdAsync(cartId, Context.ConnectionAborted);
-    }
+    });
 
     public async Task LeaveCartGroup(string cartId)
     {
+        if (string.IsNullOrWhiteSpace(cartId)) return;
         await Groups.RemoveFromGroupAsync(Context.ConnectionId, $"cart_{cartId}");
         await Groups.RemoveFromGroupAsync(Context.ConnectionId, SessionCartGroup(cartId));
         if (Context.Items.TryGetValue(CartConnectionKey, out var value)
@@ -135,8 +143,8 @@ public class CartHub(
     {
         var connection = await RequireCartAsync();
         if (request is null) throw new HubException("VALIDATION_FAILED: Request is required.");
-        return await cartService.UpdateCartTelemetryAsync(
-            connection.CartId, request, connection.HardwareToken, Context.ConnectionAborted);
+        return await cartService.UpdateAuthenticatedTelemetryAsync(
+            connection.CartId, request, Context.ConnectionAborted);
     });
 
     public Task<CartMovementResult> ReportCartMovement(Guid sessionId, CartMovementRequest request) => ExecuteAsync(async () =>
@@ -250,12 +258,15 @@ public class CartHub(
 
         var cart = await carts.GetByIdAsync(connection.CartId, Context.ConnectionAborted);
         if (cart is null || string.IsNullOrWhiteSpace(cart.TokenHash)
-            || !TokenHasher.VerifyToken(connection.HardwareToken, cart.TokenHash))
+            || !HashesEqual(connection.VerifiedTokenHash, cart.TokenHash))
         {
             throw new HubException("INVALID_CART_TOKEN: Cart credentials are no longer valid.");
         }
         return connection;
     }
+
+    private static bool HashesEqual(string left, string right) =>
+        CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(left), Encoding.UTF8.GetBytes(right));
 
     private async Task RequireCartSessionAsync(string cartId, Guid sessionId)
     {

@@ -10,6 +10,10 @@ public interface ICartService
         UpdateCartTelemetryRequest request,
         string? hardwareToken = null,
         CancellationToken ct = default);
+    Task<CartTelemetryResponse> UpdateAuthenticatedTelemetryAsync(
+        string cartId,
+        UpdateCartTelemetryRequest request,
+        CancellationToken ct = default);
     Task<IReadOnlyList<CartFleetItemResponse>> GetCartsAsync(CancellationToken cancellationToken = default);
     Task<CartFleetItemResponse> GetCartSummaryAsync(string cartId, CancellationToken cancellationToken = default);
     Task<CartFleetItemResponse> UpdateCartStatusAsync(string cartId, UpdateCartStatusRequest request, CancellationToken cancellationToken = default);

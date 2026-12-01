@@ -73,7 +73,7 @@ public class SessionService(
         if (user is { IsActive: false }) throw new BusinessRuleException("حساب المستخدم معطل");
 
         // 4. إنشاء الجلسة الجديدة
-        var now = DateTime.UtcNow;
+        var now = UtcNow();
         var session = new Session
         {
             Id = Guid.NewGuid(),
@@ -156,7 +156,7 @@ public class SessionService(
         }
 
         // 4. تحديث حالة الجلسة ووقت الإغلاق
-        var now = DateTime.UtcNow;
+        var now = UtcNow();
         session.Status = request?.Reason == CloseReason.Abandoned
             ? SessionStatus.Abandoned
             : SessionStatus.Closed;

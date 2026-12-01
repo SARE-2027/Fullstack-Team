@@ -8,6 +8,7 @@ using SARE.Application.Common.Interfaces.Payments;
 using SARE.Application.DTOs.Cart;
 using SARE.Domain.Cart;
 using SARE.Domain.Enums;
+using SARE.Domain.Payments;
 
 namespace SARE.Application.Services;
 
@@ -17,9 +18,11 @@ public sealed partial class CartMovementService(
     ICartNotificationService notifications, IValidator<CartMovementRequest> validator,
     CartMovementProcessor processor,
     IPaymentService? paymentService = null,
-    IShelfCorrelationService? shelfCorrelation = null) : ICartMovementService
+    IShelfCorrelationService? shelfCorrelation = null,
+    TimeProvider? timeProvider = null) : ICartMovementService
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
+    private DateTime UtcNow() => (timeProvider ?? TimeProvider.System).GetUtcNow().UtcDateTime;
 
     // يستقبل تقرير حركة واحدة نهائية؛ إعادة الإرسال لا تعيد حساب الفاتورة.
     public async Task<CartMovementResult> ReportAsync(Guid sessionId, CartMovementRequest request, CancellationToken ct = default)
@@ -120,7 +123,7 @@ public sealed partial class CartMovementService(
             || item.PlacementSequence > report.Sequence))
             throw new ConflictException("Select current Inside units from this session.", "INVALID_ITEM_SELECTION");
 
-        var now = DateTime.UtcNow;
+        var now = UtcNow();
         var decision = new CartMovement
         {
             Id = request.MovementId,
@@ -177,11 +180,16 @@ public sealed partial class CartMovementService(
         if (session.BasketState is BasketState.NeedsStaff or BasketState.Auditing)
             throw new ConflictException("Basket is under staff review.", "STAFF_REVIEW_ACTIVE");
         // نسجل نية الإزالة فقط؛ الفاتورة تتغير مع الخروج الحقيقي.
-        item.RemovalRequestedAt = requested ? DateTime.UtcNow : null;
-        // تحديث الجلسة يحدّث Version ويحفظ علامة البند في نفس SaveChanges.
-        await sessions.UpdateAsync(session, ct);
+        item.RemovalRequestedAt = requested ? UtcNow() : null;
+        PaymentTransaction? cancelledPayment = null;
         if (requested && paymentService is not null)
-            await paymentService.CancelPendingForSessionAsync(sessionId, "REMOVAL_REQUESTED", ct);
+        {
+            cancelledPayment = await paymentService.StagePendingCancellationForSessionAsync(sessionId, "REMOVAL_REQUESTED", ct);
+        }
+        // تحديث الجلسة يحدّث Version ويحفظ علامة البند وإلغاء الدفع المعلق في نفس SaveChanges.
+        await sessions.UpdateAsync(session, ct);
+        if (cancelledPayment is not null && paymentService is not null)
+            await paymentService.FinalizePendingCancellationAsync(cancelledPayment, "REMOVAL_REQUESTED", ct);
         // نقرأ الحالة المحفوظة التي ستظهر لكل المشتركين.
         var summary = await sessionService.GetSessionSummaryAsync(sessionId, ct);
         // الإشعار بعد الحفظ، بنفس DTO المستخدمة للقراءة والرد.
@@ -259,8 +267,18 @@ public sealed partial class CartMovementService(
         movement.PendingWeightAfterG = session.PendingWeightG;
         if (session.BasketState == BasketState.NeedsStaff)
         {
-            session.StaffRequestedAt ??= DateTime.UtcNow;
+            session.StaffRequestedAt ??= UtcNow();
             session.StaffRequestReason ??= movement.ReasonCode ?? "STAFF_REVIEW_REQUIRED";
+        }
+        PaymentTransaction? cancelledPayment = null;
+        string? cancelReason = null;
+        // أي حركة سلة أو مراجعة جديدة تُلغي محاولة الدفع المعلّقة تلقائيًا على نفس DbContext قبل الحفظ الذري.
+        if (paymentService is not null)
+        {
+            cancelReason = session.BasketState is BasketState.NeedsStaff or BasketState.Auditing
+                ? "STAFF_REVIEW_REQUESTED"
+                : "BASKET_MODIFIED";
+            cancelledPayment = await paymentService.StagePendingCancellationForSessionAsync(session.Id, cancelReason, ct);
         }
         // الحركة والبنود والفاتورة والإيصال تحفظ معًا؛ لا يظهر للمستخدم نصف عملية.
         if (!await repository.TrySaveAsync(session, movement, receipt, additions, ct))
@@ -269,13 +287,9 @@ public sealed partial class CartMovementService(
             var winner = await repository.GetReceiptAsync(receipt.Id, ct) ?? throw new ConflictException("Retry the same eventId.");
             return await ReplayAsync(winner, session.Id, movement.Id, receipt.PayloadHash, ct);
         }
-        // أي حركة سلة أو مراجعة جديدة تُلغي محاولة الدفع المعلّقة تلقائيًا حتى لا يتطابق مبلغ قديم مع سلة تغيّرت.
-        if (paymentService is not null)
+        if (cancelledPayment is not null && paymentService is not null)
         {
-            var cancelReason = session.BasketState is BasketState.NeedsStaff or BasketState.Auditing
-                ? "STAFF_REVIEW_REQUESTED"
-                : "BASKET_MODIFIED";
-            await paymentService.CancelPendingForSessionAsync(session.Id, cancelReason, ct);
+            await paymentService.FinalizePendingCancellationAsync(cancelledPayment, cancelReason!, ct);
         }
         // هذه القراءة بعد نجاح الحفظ الفعلي، فتطابق ما في قاعدة البيانات.
         var result = await ResultAsync(receipt.Id, movement, ct);
@@ -350,7 +364,7 @@ public sealed partial class CartMovementService(
     }
 
     // الإيصال يثبت نجاح تسجيل رسالة معينة، ولا يحتوي نسخة JSON ثانية من البيزنس.
-    private static CartEventReceipt Receipt(Guid sessionId, Guid movementId, Guid eventId, int sequence, Guid bootId, string hash) => new()
+    private CartEventReceipt Receipt(Guid sessionId, Guid movementId, Guid eventId, int sequence, Guid bootId, string hash) => new()
     {
         // eventId هو مفتاح منع تكرار الرسالة على الشبكة.
         Id = eventId,
@@ -365,7 +379,7 @@ public sealed partial class CartMovementService(
         // البصمة تكشف تغيير المحتوى عند إعادة استخدام eventId.
         PayloadHash = hash,
         // وقت استلام السيرفر مستقل عن ساعة الجهاز.
-        ReceivedAtUtc = DateTime.UtcNow
+        ReceivedAtUtc = UtcNow()
     };
 
     // البصمة للمقارنة ومنع إعادة استخدام المعرف مع محتوى آخر، وليست تشفيرًا للبيانات.

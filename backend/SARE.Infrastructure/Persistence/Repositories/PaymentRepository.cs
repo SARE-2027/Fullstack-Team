@@ -1,4 +1,6 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.ChangeTracking;
+using Microsoft.EntityFrameworkCore.Metadata;
 using SARE.Application.Common.Exceptions;
 using SARE.Application.Common.Interfaces.Payments;
 using SARE.Domain.Enums;
@@ -8,6 +10,7 @@ namespace SARE.Infrastructure.Persistence.Repositories;
 
 public sealed class PaymentRepository(AppDbContext db) : IPaymentRepository
 {
+    private readonly Dictionary<Guid, PropertyValues> _preservedOriginalValues = [];
     public Task<List<PaymentMethod>> GetPaymentMethodsAsync(bool enabledOnly, CancellationToken ct = default)
     {
         var query = db.PaymentMethods.AsNoTracking();
@@ -122,6 +125,116 @@ public sealed class PaymentRepository(AppDbContext db) : IPaymentRepository
     {
         db.PaymentTransactions.Update(transaction);
         await db.SaveChangesAsync(ct);
+    }
+
+    public async Task<bool> TryUpdateTransactionAsync(PaymentTransaction transaction, CancellationToken ct = default)
+    {
+        var entry = db.Entry(transaction);
+        if (entry.State == EntityState.Detached)
+        {
+            if (_preservedOriginalValues.Remove(transaction.Id, out var preservedOriginals))
+            {
+                AttachWithPreservedOriginals(transaction, preservedOriginals);
+            }
+            else
+            {
+                db.PaymentTransactions.Update(transaction);
+            }
+        }
+        else
+        {
+            db.ChangeTracker.DetectChanges();
+        }
+
+        try
+        {
+            await db.SaveChangesAsync(ct);
+            _preservedOriginalValues.Remove(transaction.Id);
+            return true;
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            db.Entry(transaction).State = EntityState.Detached;
+            _preservedOriginalValues.Remove(transaction.Id);
+            var latest = await db.PaymentTransactions.AsNoTracking().SingleOrDefaultAsync(t => t.Id == transaction.Id, ct);
+            if (latest is not null)
+            {
+                transaction.Status = latest.Status;
+                transaction.FailureCode = latest.FailureCode;
+                transaction.FailureReason = latest.FailureReason;
+                transaction.ReceiptNumber = latest.ReceiptNumber;
+                transaction.VerificationSource = latest.VerificationSource;
+                transaction.ConfirmedByUserId = latest.ConfirmedByUserId;
+                transaction.ExpiresAtUtc = latest.ExpiresAtUtc;
+                transaction.UpdatedAtUtc = latest.UpdatedAtUtc;
+                transaction.CompletedAtUtc = latest.CompletedAtUtc;
+            }
+            return false;
+        }
+    }
+
+    public async Task<bool> TryUpdateTransactionsAsync(IReadOnlyCollection<PaymentTransaction> transactions, CancellationToken ct = default)
+    {
+        if (transactions.Count == 0) return true;
+
+        foreach (var tx in transactions)
+        {
+            var entry = db.Entry(tx);
+            if (entry.State == EntityState.Detached)
+            {
+                if (_preservedOriginalValues.Remove(tx.Id, out var preservedOriginals))
+                {
+                    AttachWithPreservedOriginals(tx, preservedOriginals);
+                }
+                else
+                {
+                    db.PaymentTransactions.Update(tx);
+                }
+            }
+        }
+
+        db.ChangeTracker.DetectChanges();
+
+        try
+        {
+            await db.SaveChangesAsync(ct);
+            foreach (var tx in transactions)
+            {
+                _preservedOriginalValues.Remove(tx.Id);
+            }
+            return true;
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            foreach (var tx in transactions)
+            {
+                var entry = db.Entry(tx);
+                if (entry.State != EntityState.Detached)
+                {
+                    _preservedOriginalValues[tx.Id] = entry.OriginalValues.Clone();
+                    entry.State = EntityState.Detached;
+                }
+            }
+            return false;
+        }
+    }
+
+    private void AttachWithPreservedOriginals(PaymentTransaction transaction, PropertyValues preservedOriginals)
+    {
+        db.PaymentTransactions.Attach(transaction);
+        var entry = db.Entry(transaction);
+        entry.OriginalValues.SetValues(preservedOriginals);
+        foreach (var prop in entry.Properties)
+        {
+            if (prop.Metadata.IsPrimaryKey())
+                continue;
+
+            if (prop.Metadata.IsConcurrencyToken && prop.Metadata.ValueGenerated != ValueGenerated.Never)
+                continue;
+
+            if (!Equals(prop.CurrentValue, prop.OriginalValue))
+                prop.IsModified = true;
+        }
     }
 
     public Task<PaymentWebhookEvent?> GetWebhookEventAsync(string providerKey, string externalEventId, CancellationToken ct = default) =>

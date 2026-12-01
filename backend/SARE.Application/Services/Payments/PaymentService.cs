@@ -424,18 +424,44 @@ public sealed partial class PaymentService(
 
     public async Task<bool> CancelPendingForSessionAsync(Guid sessionId, string reasonCode, CancellationToken ct = default)
     {
-        var activePending = await payments.GetActivePendingForSessionAsync(sessionId, ct);
+        var activePending = await StagePendingCancellationForSessionAsync(sessionId, reasonCode, ct);
         if (activePending is null) return false;
 
+        await payments.UpdateTransactionAsync(activePending, ct);
+        await FinalizePendingCancellationAsync(activePending, reasonCode, ct);
+        return true;
+    }
+
+    public async Task<PaymentTransaction?> StagePendingCancellationForSessionAsync(
+        Guid sessionId,
+        string reasonCode,
+        CancellationToken ct = default)
+    {
+        var activePending = await payments.GetActivePendingForSessionAsync(sessionId, ct);
+        if (activePending is null) return null;
+
         var now = timeProvider.GetUtcNow().UtcDateTime;
-        var method = await payments.GetPaymentMethodByCodeAsync(activePending.PaymentMethodCode, ct);
-        var handler = registry.Find(activePending.ProviderKey);
+        activePending.Status = PaymentStatus.Cancelled;
+        activePending.FailureCode = reasonCode;
+        activePending.FailureReason = "Pending payment automatically cancelled because the basket changed.";
+        activePending.UpdatedAtUtc = now;
+        return activePending;
+    }
+
+    public async Task FinalizePendingCancellationAsync(
+        PaymentTransaction cancelledTransaction,
+        string reasonCode,
+        CancellationToken ct = default)
+    {
+        var now = timeProvider.GetUtcNow().UtcDateTime;
+        var method = await payments.GetPaymentMethodByCodeAsync(cancelledTransaction.PaymentMethodCode, ct);
+        var handler = registry.Find(cancelledTransaction.ProviderKey);
 
         if (method is not null && handler is not null)
         {
             try
             {
-                await handler.CancelAsync(new PaymentCancellationContext(activePending, method, reasonCode, now), ct);
+                await handler.CancelAsync(new PaymentCancellationContext(cancelledTransaction, method, reasonCode, now), ct);
             }
             catch
             {
@@ -443,19 +469,10 @@ public sealed partial class PaymentService(
             }
         }
 
-        activePending.Status = PaymentStatus.Cancelled;
-        activePending.FailureCode = reasonCode;
-        activePending.FailureReason = "Pending payment automatically cancelled because the basket changed.";
-        activePending.UpdatedAtUtc = now;
-
-        await payments.UpdateTransactionAsync(activePending, ct);
-
         if (handler?.Capabilities.SupportsManualConfirmation == true)
         {
-            await NotifyCashierQueueAsync(activePending, ct);
+            await NotifyCashierQueueAsync(cancelledTransaction, ct);
         }
-
-        return true;
     }
 
     public async Task<IReadOnlyList<PaymentTransactionResponse>> GetSessionPaymentsAsync(

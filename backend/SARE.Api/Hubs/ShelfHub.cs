@@ -50,6 +50,10 @@ public class ShelfHub(
     {
         Context.Items[ShelfAdminsJoinedKey] = true;
         await Groups.AddToGroupAsync(Context.ConnectionId, ShelfAdminsGroup);
+        if (Context.Items.TryGetValue(ShelfConnectionKey, out var value) && value is ShelfConnection connection)
+        {
+            await Groups.RemoveFromGroupAsync(Context.ConnectionId, ShelfGroup(connection.ShelfId));
+        }
     }
 
     [Authorize(Policy = AuthorizationPolicies.Staff)]
@@ -57,6 +61,10 @@ public class ShelfHub(
     {
         Context.Items.Remove(ShelfAdminsJoinedKey);
         await Groups.RemoveFromGroupAsync(Context.ConnectionId, ShelfAdminsGroup);
+        if (Context.Items.TryGetValue(ShelfConnectionKey, out var value) && value is ShelfConnection connection)
+        {
+            await Groups.AddToGroupAsync(Context.ConnectionId, ShelfGroup(connection.ShelfId));
+        }
     }
 
     public Task<ShelfSummaryResponse> JoinShelfGroup(string shelfId, string? hardwareToken = null) => ExecuteAsync(async () =>

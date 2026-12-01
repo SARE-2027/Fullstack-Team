@@ -10,6 +10,7 @@ public interface ISessionRepository
     Task<CartSummaryResponse?> GetActiveSummaryByCartIdAsync(string cartId, CancellationToken ct = default);
     Task<Session?> GetActiveByCartIdAsync(string cartId, CancellationToken ct = default);
     Task<Session?> GetByIdAsync(Guid sessionId, CancellationToken ct = default);
+    Task<Dictionary<Guid, Session>> GetByIdsAsync(IReadOnlyCollection<Guid> sessionIds, CancellationToken ct = default);
     Task<int> GetActiveItemsTotalAsync(Guid sessionId, CancellationToken ct = default);
     Task<bool> HasPendingChangesAsync(Guid sessionId, CancellationToken ct = default);
     Task AddAsync(Session session, CancellationToken ct = default);
