@@ -6,12 +6,6 @@ public interface ISessionService
 {
     Task<IReadOnlyList<CartSummaryResponse>> GetSessionsAsync(CancellationToken ct = default);
 
-    Task<CartTelemetryResponse> UpdateCartTelemetryAsync(
-        string cartId,
-        UpdateCartTelemetryRequest request,
-        string? hardwareToken = null,
-        CancellationToken ct = default);
-
     Task<CartSummaryResponse> StartSessionAsync(
         StartSessionRequest request,
         CancellationToken ct = default);

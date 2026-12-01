@@ -26,6 +26,20 @@ public class CartNotificationService(
         }
     }
 
+    public async Task NotifyCartUpdatedAsync(CartFleetItemResponse cart, CancellationToken ct = default)
+    {
+        try
+        {
+            // Same non-overlapping group pattern as SessionUpdated: admins once + the cart itself once.
+            await hubContext.Clients.Groups([CartHub.SessionAdminsGroup, CartHub.SessionCartGroup(cart.CartId)])
+                .SendAsync("CartUpdated", cart, ct);
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "CartUpdated notification failed for cart {CartId} after saving.", cart.CartId);
+        }
+    }
+
     public Task NotifyCheckoutSuccessAsync(string cartId, Guid sessionId, int totalPaidMinor, string receiptHash) =>
         SendAsync($"cart_{cartId}", "CheckoutSuccess", new { cartId, sessionId, totalPaidMinor, receiptHash, timestamp = DateTime.UtcNow });
 
@@ -46,7 +60,4 @@ public class CartNotificationService(
             logger.LogWarning(ex, "SignalR notification {EventName} failed for {Group} after saving.", eventName, group);
         }
     }
-
-    public Task NotifyLowBatteryAsync(string cartId, short batteryPct, CancellationToken ct = default) =>
-        SendAsync($"cart_{cartId}", "LowBatteryWarning", new { CartId = cartId, BatteryPct = batteryPct }, ct);
 }

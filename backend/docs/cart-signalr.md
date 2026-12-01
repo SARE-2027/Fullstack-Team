@@ -88,7 +88,7 @@ because a delayed acknowledgement mentions it.
 All HTTP reads, join/start/close replies, result.session and SessionUpdated use
 CartSummaryResponse. Fields and lifecycle handling: [session-realtime.md](session-realtime.md).
 SessionUpdated replaces the old SessionStarted/CartUpdated/SessionClosed events.
-CheckoutSuccess and LowBatteryWarning remain separate. Catalog/dashboard realtime
+`CartUpdated` broadcasts the full cart telemetry/fleet snapshot (`CartFleetItemResponse`) to admins and the cart itself (replacing any separate low-battery event). `CheckoutSuccess` remains separate. Catalog/dashboard realtime
 and dedicated fraud events are deferred; their unused prototype handlers are removed. Uncertain movement
 identity/weight is represented as NeedsConfirmation, not automatically as fraud.
 

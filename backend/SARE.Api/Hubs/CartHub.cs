@@ -135,7 +135,7 @@ public class CartHub(
     {
         var connection = await RequireCartAsync();
         if (request is null) throw new HubException("VALIDATION_FAILED: Request is required.");
-        return await sessionService.UpdateCartTelemetryAsync(
+        return await cartService.UpdateCartTelemetryAsync(
             connection.CartId, request, connection.HardwareToken, Context.ConnectionAborted);
     });
 

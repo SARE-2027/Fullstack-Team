@@ -25,6 +25,8 @@ public static class ServiceCollectionExtensions
         services.AddScoped<ICartNotificationService>(sp => sp.GetRequiredService<CartNotificationService>());
         services.AddScoped<IPaymentNotificationService>(sp => sp.GetRequiredService<CartNotificationService>());
         services.AddSingleton<CartRegistrationGate>();
+        services.AddSingleton<CartPresenceBackgroundService>();
+        services.AddHostedService(sp => sp.GetRequiredService<CartPresenceBackgroundService>());
         services.AddScoped<IShelfNotificationService, ShelfNotificationService>();
         services.AddSingleton<ShelfRegistrationGate>();
         services.AddDistributedMemoryCache();

@@ -461,7 +461,7 @@ public sealed class SessionCartIntegrationTests : IAsyncLifetime
         await using var hub = CreateHub();
         var updates = ListenForSessionUpdates(hub);
         var obsoleteEvents = Channel.CreateUnbounded<string>();
-        foreach (var eventName in new[] { "SessionStarted", "CartUpdated", "SessionClosed" })
+        foreach (var eventName in new[] { "SessionStarted", "SessionClosed", "LowBatteryWarning" })
         {
             hub.On<JsonElement>(eventName, _ => { obsoleteEvents.Writer.TryWrite(eventName); });
         }

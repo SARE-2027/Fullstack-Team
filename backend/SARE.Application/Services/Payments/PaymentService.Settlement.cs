@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using FluentValidation;
+using SARE.Application.Common;
 using SARE.Application.Common.Exceptions;
 using SARE.Application.Common.Interfaces.Payments;
 using SARE.Application.DTOs.Payments;
@@ -539,6 +540,7 @@ public sealed partial class PaymentService
 
             var summary = await sessionService.GetSessionSummaryAsync(session.Id, ct);
             await cartNotifications.NotifySessionUpdatedAsync(summary, ct);
+            await PublishCartUpdatedAsync(summary.CartId, now, ct);
             await cartNotifications.NotifyCheckoutSuccessAsync(summary.CartId, summary.SessionId, tx.AmountMinor, tx.ReceiptNumber!);
         }
         else if (!allowLateOrReviewFallback)
@@ -645,11 +647,18 @@ public sealed partial class PaymentService
         await sessions.UpdateAsync(session, ct);
 
         var cart = await carts.GetByIdAsync(session.CartId, ct);
-        if (cart is not null && cart.BatteryPct.HasValue && cart.BatteryPct.Value <= 10)
+        if (cart is not null && cart.BatteryPct.HasValue && cart.BatteryPct.Value <= CartFleetRules.LowBatteryThresholdPct)
         {
             cart.Status = CartStatus.Disabled;
             await carts.UpdateAsync(cart, ct);
         }
+    }
+
+    private async Task PublishCartUpdatedAsync(string cartId, DateTime now, CancellationToken ct)
+    {
+        var snapshot = await carts.GetFleetSnapshotByIdAsync(cartId, ct);
+        if (snapshot is not null)
+            await cartNotifications.NotifyCartUpdatedAsync(CartFleetRules.ToResponse(snapshot, now), ct);
     }
 
     private async Task<int> EnsureSessionReadyForCheckoutAsync(Session session, int? expectedAmountMinor, CancellationToken ct)

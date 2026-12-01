@@ -22,6 +22,19 @@ public sealed class AdminCartsController(
         return StatusCode(StatusCodes.Status201Created, cart);
     }
 
+    [HttpGet]
+    public async Task<ActionResult<IReadOnlyList<CartFleetItemResponse>>> List(CancellationToken ct) =>
+        Ok(await service.GetCartsAsync(ct));
+
+    [HttpGet("{cartId}")]
+    public async Task<ActionResult<CartFleetItemResponse>> Get(string cartId, CancellationToken ct) =>
+        Ok(await service.GetCartSummaryAsync(cartId, ct));
+
+    [HttpPatch("{cartId}/status")]
+    public async Task<ActionResult<CartFleetItemResponse>> UpdateStatus(
+        string cartId, [FromBody] UpdateCartStatusRequest request, CancellationToken ct) =>
+        Ok(await service.UpdateCartStatusAsync(cartId, request, ct));
+
     [HttpGet("{cartId}/session")]
     public async Task<ActionResult<CartSummaryResponse>> GetActiveSession(
         string cartId, CancellationToken ct)
