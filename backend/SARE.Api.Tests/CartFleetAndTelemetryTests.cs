@@ -8,6 +8,7 @@ using Microsoft.Extensions.DependencyInjection;
 using SARE.Api.Services;
 using SARE.Application.Common;
 using SARE.Application.DTOs.Cart;
+using SARE.Application.DTOs.Shelves;
 using SARE.Domain.Enums;
 using SARE.Domain.Users;
 using SARE.Infrastructure.Persistence;
@@ -49,9 +50,19 @@ public sealed class CartFleetAndTelemetryTests : IAsyncLifetime
             })
             .Build();
 
-    private static async Task<CartFleetItemResponse> WaitForCartEventAsync(
-        ConcurrentQueue<CartFleetItemResponse> queue,
-        Func<CartFleetItemResponse, bool> predicate,
+    private HubConnection CreateShelfHub(string? role = null) =>
+        new HubConnectionBuilder()
+            .WithUrl(new Uri(_factory.Server.BaseAddress, "/hubs/shelf"), options =>
+            {
+                options.HttpMessageHandlerFactory = _ => _factory.Server.CreateHandler();
+                if (role is not null)
+                    options.AccessTokenProvider = () => Task.FromResult<string?>(_factory.CreateToken(role));
+            })
+            .Build();
+
+    private static async Task<T> WaitForEventAsync<T>(
+        ConcurrentQueue<T> queue,
+        Func<T, bool> predicate,
         int timeoutMs = 4000)
     {
         var deadline = DateTime.UtcNow.AddMilliseconds(timeoutMs);
@@ -63,8 +74,13 @@ public sealed class CartFleetAndTelemetryTests : IAsyncLifetime
             }
             await Task.Delay(25);
         }
-        throw new TimeoutException("Timed out waiting for expected CartUpdated SignalR event.");
+        throw new TimeoutException($"Timed out waiting for expected {typeof(T).Name} SignalR event.");
     }
+
+    private static Task<CartFleetItemResponse> WaitForCartEventAsync(
+        ConcurrentQueue<CartFleetItemResponse> queue,
+        Func<CartFleetItemResponse, bool> predicate,
+        int timeoutMs = 4000) => WaitForEventAsync(queue, predicate, timeoutMs);
 
     [Fact]
     public async Task RegisterTelemetrySessionAndStatusBroadcastCartUpdatedToAdminsAndCart()
@@ -196,40 +212,57 @@ public sealed class CartFleetAndTelemetryTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task IdleCartGoingOfflineBroadcastsCartUpdatedOnceAndRemainsActive()
+    public async Task HardwarePresenceMonitorBroadcastsOfflineOnceForBothCartsAndShelves()
     {
-        var adminUpdates = new ConcurrentQueue<CartFleetItemResponse>();
-        await using var adminHub = CreateHub(UserRoles.Admin);
-        adminHub.On<CartFleetItemResponse>("CartUpdated", item => adminUpdates.Enqueue(item));
-        await adminHub.StartAsync();
-        await adminHub.InvokeAsync("JoinSessionsGroup");
+        var cartAdminUpdates = new ConcurrentQueue<CartFleetItemResponse>();
+        await using var cartAdminHub = CreateHub(UserRoles.Admin);
+        cartAdminHub.On<CartFleetItemResponse>("CartUpdated", item => cartAdminUpdates.Enqueue(item));
+        await cartAdminHub.StartAsync();
+        await cartAdminHub.InvokeAsync("JoinSessionsGroup");
+
+        var shelfAdminUpdates = new ConcurrentQueue<ShelfSummaryResponse>();
+        await using var shelfAdminHub = CreateShelfHub(UserRoles.Admin);
+        shelfAdminHub.On<ShelfSummaryResponse>("ShelfUpdated", item => shelfAdminUpdates.Enqueue(item));
+        await shelfAdminHub.StartAsync();
+        await shelfAdminHub.InvokeAsync("JoinShelvesGroup");
 
         AuthorizeAs(UserRoles.Admin);
-        var created = (await (await _client.PostAsJsonAsync("/api/v1/admin/carts", new CreateCartRequest("2.0.0")))
+        var createdCart = (await (await _client.PostAsJsonAsync("/api/v1/admin/carts", new CreateCartRequest("2.0.0")))
             .Content.ReadFromJsonAsync<CartRegistrationResponse>())!;
+        var createdShelf = (await (await _client.PostAsJsonAsync("/api/v1/admin/shelves", new CreateShelfRequest(Label: "Aisle-1")))
+            .Content.ReadFromJsonAsync<ShelfRegistrationResponse>())!;
 
-        // Send HTTP telemetry fallback -> cart becomes Online
-        using var req = new HttpRequestMessage(HttpMethod.Patch, $"/api/carts/{created.CartId}")
+        // Send HTTP telemetry for both cart and shelf -> both become Online
+        using var cartReq = new HttpRequestMessage(HttpMethod.Patch, $"/api/carts/{createdCart.CartId}")
         {
             Content = JsonContent.Create(new UpdateCartTelemetryRequest(BatteryPct: 75, SwVersion: null))
         };
-        req.Headers.Add("X-Cart-Token", created.HardwareToken);
-        var resp = await _client.SendAsync(req);
-        Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
+        cartReq.Headers.Add("X-Cart-Token", createdCart.HardwareToken);
+        Assert.Equal(HttpStatusCode.OK, (await _client.SendAsync(cartReq)).StatusCode);
 
-        var onlineEvent = await WaitForCartEventAsync(adminUpdates, x => x.CartId == created.CartId && x.IsOnline);
-        Assert.Equal("active", onlineEvent.Status);
+        using var shelfReq = new HttpRequestMessage(HttpMethod.Patch, $"/api/shelves/{createdShelf.ShelfId}/telemetry")
+        {
+            Content = JsonContent.Create(new UpdateShelfTelemetryRequest(BatteryPct: 80))
+        };
+        shelfReq.Headers.Add("X-Shelf-Token", createdShelf.HardwareToken);
+        Assert.Equal(HttpStatusCode.OK, (await _client.SendAsync(shelfReq)).StatusCode);
 
-        // Advance clock past OfflineThresholdSeconds (360s) -> BackgroundService pushes CartUpdated(IsOnline=false) ONCE!
+        await WaitForCartEventAsync(cartAdminUpdates, x => x.CartId == createdCart.CartId && x.IsOnline);
+        await WaitForEventAsync(shelfAdminUpdates, x => x.ShelfId == createdShelf.ShelfId && x.IsOnline);
+
+        // Advance clock past OfflineThresholdSeconds (360s) -> single unified BackgroundService notifies BOTH once!
         _clock.Advance(TimeSpan.FromSeconds(CartFleetRules.OfflineThresholdSeconds + 5));
 
-        var monitor = _factory.Services.GetRequiredService<CartPresenceBackgroundService>();
-        Assert.Equal(1, await monitor.SweepOnceAsync());
+        var monitor = _factory.Services.GetRequiredService<HardwarePresenceBackgroundService>();
+        Assert.Equal(2, await monitor.SweepOnceAsync());
 
-        var offlineEvent = await WaitForCartEventAsync(adminUpdates, x => x.CartId == created.CartId && !x.IsOnline);
-        Assert.Equal("active", offlineEvent.Status);
+        var offlineCart = await WaitForCartEventAsync(cartAdminUpdates, x => x.CartId == createdCart.CartId && !x.IsOnline);
+        Assert.Equal("active", offlineCart.Status);
 
-        // Second sweep while still offline MUST NOT spam duplicate CartUpdated events
+        var offlineShelf = await WaitForEventAsync(shelfAdminUpdates, x => x.ShelfId == createdShelf.ShelfId && !x.IsOnline);
+        Assert.Equal("active", offlineShelf.Status);
+
+        // Second sweep while still offline MUST NOT spam duplicate events
         Assert.Equal(0, await monitor.SweepOnceAsync());
 
         var summary = (await _client.GetFromJsonAsync<CartDashboardSummaryResponse>("/api/v1/dashboard/carts/summary"))!;

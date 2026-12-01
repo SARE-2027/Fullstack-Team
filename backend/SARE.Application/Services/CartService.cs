@@ -19,7 +19,7 @@ public class CartService(
     IValidator<CreateCartRequest> createCartValidator,
     IValidator<UpdateCartStatusRequest>? updateStatusValidator = null,
     IValidator<UpdateCartTelemetryRequest>? telemetryValidator = null,
-    ICartPresenceTracker? presenceTracker = null,
+    IHardwarePresenceTracker? presenceTracker = null,
     TimeProvider? timeProvider = null) : ICartService
 {
     private DateTime UtcNow() => (timeProvider ?? TimeProvider.System).GetUtcNow().UtcDateTime;
@@ -99,7 +99,7 @@ public class CartService(
         cart.LastSeenAt = now;
 
         await cartRepository.UpdateAsync(cart, ct);
-        presenceTracker?.MarkOnline(cart.Id);
+        presenceTracker?.MarkOnline(HardwareDeviceKind.Cart, cart.Id);
         await PublishCartUpdatedAsync(cart.Id, ct);
 
         int intervalSeconds;

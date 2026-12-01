@@ -18,7 +18,7 @@ public static class DependencyInjection
         services.AddScoped<ProductImageService>();
         services.AddScoped<CatalogDashboardService>();
         services.AddScoped<ISessionService, SessionService>();
-        services.AddSingleton<ICartPresenceTracker, CartPresenceTracker>();
+        services.AddSingleton<IHardwarePresenceTracker, HardwarePresenceTracker>();
         services.AddScoped<ICartService, CartService>();
         services.AddScoped<ICartMovementService, CartMovementService>();
         services.AddScoped<CartMovementProcessor>();

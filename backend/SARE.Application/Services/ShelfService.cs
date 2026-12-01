@@ -26,7 +26,8 @@ public sealed class ShelfService(
     IValidator<AssignShelfVariantRequest> assignValidator,
     IValidator<UpdateShelfStatusRequest> statusValidator,
     IValidator<UpdateShelfTelemetryRequest> telemetryValidator,
-    IValidator<ReportShelfMovementRequest> movementValidator) : IShelfService
+    IValidator<ReportShelfMovementRequest> movementValidator,
+    IHardwarePresenceTracker? presenceTracker = null) : IShelfService
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
@@ -296,6 +297,8 @@ public sealed class ShelfService(
             return await ReplayAsync(winner, shelfId, payloadHash, ct);
         }
 
+        presenceTracker?.MarkOnline(HardwareDeviceKind.Shelf, shelf.Id);
+
         var summary = await SummaryAsync(shelfId, ct);
         var opts = options.Value;
         var response = ToMovementResponse(movement, now, opts);
@@ -453,6 +456,7 @@ public sealed class ShelfService(
         shelf.LowStockAlertActive = isLowStock;
 
         await shelves.SaveChangesAsync(ct);
+        presenceTracker?.MarkOnline(HardwareDeviceKind.Shelf, shelf.Id);
 
         var summary = await PublishShelfAsync(shelf.Id, resolved, ct);
         var alertTasks = new List<Task>(3);
