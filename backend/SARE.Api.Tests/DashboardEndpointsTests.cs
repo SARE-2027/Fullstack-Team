@@ -65,8 +65,8 @@ public sealed class DashboardEndpointsTests : IAsyncLifetime
         Assert.Equal(new CatalogDashboardResponse(2, 3, 2, 1, 1, 1, 3, 2, 1, 1, 1, 2),
             await _client.GetFromJsonAsync<CatalogDashboardResponse>("/api/v1/dashboard/summary"));
         SetRole("admin");
-        Assert.Equal(HttpStatusCode.OK, (await _client.PatchAsJsonAsync($"/api/v1/admin/products/{hidden}/status", new ProductStatusRequest(true))).StatusCode);
-        Assert.Equal(HttpStatusCode.OK, (await _client.PatchAsJsonAsync($"/api/v1/admin/products/{available}/variants/{variant}/status", new VariantStatusRequest(false))).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await _client.PatchAsJsonAsync($"/api/v1/products/{hidden}/status", new ProductStatusRequest(true))).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await _client.PatchAsJsonAsync($"/api/v1/products/{available}/variants/{variant}/status", new VariantStatusRequest(false))).StatusCode);
         var summary = (await _client.GetFromJsonAsync<CatalogDashboardResponse>("/api/v1/dashboard/summary"))!;
         Assert.Equal(new CatalogDashboardResponse(2, 3, 3, 0, 1, 2, 3, 1, 2, 1, 1, 2), summary);
         var products = (await _client.GetFromJsonAsync<ProductDashboardResponse>("/api/v1/dashboard/products/summary"))!;

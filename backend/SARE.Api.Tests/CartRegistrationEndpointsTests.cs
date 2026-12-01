@@ -14,7 +14,7 @@ namespace SARE.Api.Tests;
 
 public sealed class CartRegistrationEndpointsTests : IAsyncLifetime
 {
-    private const string Route = "/api/v1/admin/carts";
+    private const string Route = "/api/v1/carts";
     private readonly CatalogApiFactory _factory = new();
     private HttpClient _client = null!;
 

@@ -25,7 +25,7 @@ are HTTP only; the administrator's SignalR connection subscribes to updates.
 - `staffRequestedAt`, `staffRequestReason` and `audit` travel in every full session.
   The audit includes its ID, initiating administrator,
   last stable weight, scanned pieces with names/prices, and draft total.
-- Admins invoke `JoinSessionsGroup`; initially/reconnecting they fetch `GET /api/v1/admin/sessions`.
+- Admins invoke `JoinSessionsGroup`; initially/reconnecting they fetch `GET /api/v1/sessions`.
   Derive the open help queue and UI notifications from these session states. There
   is no separate durable notification stream or backend-generated toast text.
 
@@ -76,7 +76,7 @@ for the active recount; the completed audit remains stored for review.
 | HTTP POST audit/remove-item | Admin JWT | auditId and auditItemId; removes a mistaken scan from the draft. Fresh final weight required afterward. |
 | HTTP POST audit/commit | Admin JWT | auditId; validates the final stable weight and atomically replaces the invoice with the reviewed draft. |
 
-Admin endpoints are under `/api/v1/admin/sessions/{sessionId}`:
+Admin endpoints are under `/api/v1/sessions/{sessionId}`:
 `POST staff-request`, `POST audit/start`,
 `POST audit/remove-item`, `POST audit/commit`.
 All require the Admin policy. JWT identity is recorded by the server; no body field

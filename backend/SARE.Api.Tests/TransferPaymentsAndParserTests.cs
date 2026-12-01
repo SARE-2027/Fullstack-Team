@@ -134,7 +134,7 @@ public sealed class TransferPaymentsAndParserTests : IAsyncLifetime
         Assert.Null(after); // No open session remaining
 
         _client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", _factory.CreateToken(UserRoles.Admin));
-        var closedSession = await _client.GetFromJsonAsync<CartSummaryResponse>($"/api/v1/admin/sessions/{session.SessionId}");
+        var closedSession = await _client.GetFromJsonAsync<CartSummaryResponse>($"/api/v1/sessions/{session.SessionId}");
         Assert.Equal("closed", closedSession!.Status);
         Assert.Equal("paid", closedSession.CloseReason);
     }

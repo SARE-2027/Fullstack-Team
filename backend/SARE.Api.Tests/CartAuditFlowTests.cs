@@ -398,7 +398,7 @@ public sealed class CartAuditFlowTests : IAsyncLifetime
         var audit = await StartAsync();
         await ReportAsync([Scan("A")], audit: audit);
         await ReportAsync([], new(0, 111, true), audit);
-        var rejected = await _adminClient.PostAsJsonAsync($"/api/v1/admin/sessions/{_session}/audit/commit", await CommandAsync(audit));
+        var rejected = await _adminClient.PostAsJsonAsync($"/api/v1/sessions/{_session}/audit/commit", await CommandAsync(audit));
         Assert.Equal(HttpStatusCode.Conflict, rejected.StatusCode);
         Assert.Equal(BasketState.Auditing, (await SnapshotAsync()).BasketState);
         await ReportAsync([], new(111, 110, true), audit);
@@ -432,7 +432,7 @@ public sealed class CartAuditFlowTests : IAsyncLifetime
     public async Task HttpAuditUsesAdminIdentityAndStaffRoleCannotOpenIt()
     {
         using var client = _factory.CreateClient();
-        var root = $"/api/v1/admin/sessions/{_session}";
+        var root = $"/api/v1/sessions/{_session}";
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", _factory.CreateToken("staff"));
         Assert.Equal(HttpStatusCode.Forbidden, (await client.PostAsJsonAsync($"{root}/audit/start", await CommandAsync())).StatusCode);
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", _factory.CreateToken());
@@ -441,7 +441,7 @@ public sealed class CartAuditFlowTests : IAsyncLifetime
         Assert.Equal(HttpStatusCode.OK, start.StatusCode);
         var audit = (await start.Content.ReadFromJsonAsync<CartMovementResult>())!.Session.Audit!.Id;
         await ReportAsync([Scan("A")], audit: audit);
-        var sessions = await client.GetFromJsonAsync<List<CartSummaryResponse>>("/api/v1/admin/sessions");
+        var sessions = await client.GetFromJsonAsync<List<CartSummaryResponse>>("/api/v1/sessions");
         Assert.Single(sessions!.Single(s => s.SessionId == _session).Audit!.Items);
         await ReportAsync([], new(0, 100, true), audit);
         var commit = await client.PostAsJsonAsync($"{root}/audit/commit", await CommandAsync(audit));
@@ -478,7 +478,7 @@ public sealed class CartAuditFlowTests : IAsyncLifetime
         using var client = _factory.CreateClient();
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer",
             _factory.CreateToken(subject: subject));
-        var response = await client.PostAsJsonAsync($"/api/v1/admin/sessions/{_session}/audit/start", await CommandAsync());
+        var response = await client.PostAsJsonAsync($"/api/v1/sessions/{_session}/audit/start", await CommandAsync());
         Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
         await _factory.InDatabaseAsync(async db => Assert.False(await db.CartBasketAudits.AnyAsync()));
     }
@@ -502,7 +502,7 @@ public sealed class CartAuditFlowTests : IAsyncLifetime
 
     private async Task<CartMovementResult> SendAdminAsync(string route, CartAuditCommand request)
     {
-        var response = await _adminClient.PostAsJsonAsync($"/api/v1/admin/sessions/{_session}/{route}", request);
+        var response = await _adminClient.PostAsJsonAsync($"/api/v1/sessions/{_session}/{route}", request);
         response.EnsureSuccessStatusCode();
         return (await response.Content.ReadFromJsonAsync<CartMovementResult>())!;
     }

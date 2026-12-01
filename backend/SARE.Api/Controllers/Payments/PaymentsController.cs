@@ -1,6 +1,7 @@
 using System.Text;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using SARE.Api.Authorization;
 using SARE.Application.Common.Exceptions;
 using SARE.Application.Common.Interfaces;
 using SARE.Application.Common.Interfaces.Payments;
@@ -8,7 +9,7 @@ using SARE.Application.DTOs.Cart;
 using SARE.Application.DTOs.Payments;
 using SARE.Domain.Users;
 
-namespace SARE.Api.Controllers;
+namespace SARE.Api.Controllers.Payments;
 
 [ApiController]
 [Route("api/v1")]
@@ -91,6 +92,51 @@ public sealed class PaymentsController(
     public async Task<ActionResult<PaymentReceiptResponse>> GetReceipt(Guid paymentId, CancellationToken ct) =>
         Ok(await paymentService.GetReceiptAsync(paymentId, currentUser.UserId, isStaffOrAdmin: IsStaffOrAdmin(), ct));
 
+    // Cashier queue operations
+    [HttpGet("payments/pending")]
+    [Authorize(Policy = AuthorizationPolicies.CatalogRead)]
+    public async Task<ActionResult<IReadOnlyList<CashierQueueItemResponse>>> GetPendingQueue(CancellationToken ct) =>
+        Ok(await paymentService.GetCashierPendingQueueAsync(ct));
+
+    [HttpGet("payments/by-reference/{referenceCode}")]
+    [Authorize(Policy = AuthorizationPolicies.CatalogRead)]
+    public async Task<ActionResult<CashierQueueItemResponse>> GetByReference(string referenceCode, CancellationToken ct) =>
+        Ok(await paymentService.GetCashierPaymentByReferenceAsync(referenceCode, ct));
+
+    [HttpPost("payments/{paymentId:guid}/confirm")]
+    [Authorize(Policy = AuthorizationPolicies.CatalogRead)]
+    public async Task<ActionResult<PaymentTransactionResponse>> Confirm(
+        Guid paymentId,
+        [FromBody] StaffPaymentDecisionRequest? request,
+        CancellationToken ct) =>
+        Ok(await paymentService.ConfirmCashierPaymentAsync(
+            paymentId, currentUser.UserId.GetValueOrDefault(), request, ct));
+
+    [HttpPost("payments/{paymentId:guid}/reject")]
+    [Authorize(Policy = AuthorizationPolicies.CatalogRead)]
+    public async Task<ActionResult<PaymentTransactionResponse>> Reject(
+        Guid paymentId,
+        [FromBody] StaffPaymentDecisionRequest? request,
+        CancellationToken ct) =>
+        Ok(await paymentService.RejectCashierPaymentAsync(
+            paymentId, currentUser.UserId.GetValueOrDefault(), request, ct));
+
+    // Admin dispute resolution
+    [HttpGet("payments/needs-review")]
+    [Authorize(Policy = AuthorizationPolicies.Admin)]
+    public async Task<ActionResult<IReadOnlyList<PaymentTransactionResponse>>> GetNeedsReview(CancellationToken ct) =>
+        Ok(await paymentService.GetNeedsReviewPaymentsAsync(ct));
+
+    [HttpPost("payments/{paymentId:guid}/resolve-review")]
+    [Authorize(Policy = AuthorizationPolicies.Admin)]
+    public async Task<ActionResult<PaymentTransactionResponse>> ResolveReview(
+        Guid paymentId,
+        [FromBody] ResolveReviewPaymentRequest request,
+        CancellationToken ct) =>
+        Ok(await paymentService.ResolveReviewPaymentAsync(
+            paymentId, currentUser.UserId.GetValueOrDefault(), request, ct));
+
+    // Webhooks & mock provider callbacks
     [HttpPost("payments/webhooks/transfer-inbox")]
     [AllowAnonymous]
     public async Task<ActionResult<TransferInboxResult>> ReceiveTransferInbox(

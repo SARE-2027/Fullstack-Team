@@ -59,7 +59,7 @@ public sealed class SessionCartIntegrationTests : IAsyncLifetime
         _client.DefaultRequestHeaders.Authorization = role is not null
             ? new AuthenticationHeaderValue("Bearer", _factory.CreateToken(role))
             : null;
-        var response = await _client.GetAsync("/api/v1/admin/sessions");
+        var response = await _client.GetAsync("/api/v1/sessions");
         Assert.Equal(expected, response.StatusCode);
         if (expected == HttpStatusCode.OK)
         {
@@ -75,7 +75,7 @@ public sealed class SessionCartIntegrationTests : IAsyncLifetime
         await hub.StartAsync();
         await hub.InvokeAsync("JoinCartGroup", CartId, CartToken);
 
-        var startResponse = await _client.PostAsJsonAsync("/api/v1/admin/sessions",
+        var startResponse = await _client.PostAsJsonAsync("/api/v1/sessions",
             new StartSessionRequest(CartId, UserId: _userId));
         Assert.Equal(HttpStatusCode.Created, startResponse.StatusCode);
         var started = (await startResponse.Content.ReadFromJsonAsync<CartSummaryResponse>())!;
@@ -84,7 +84,7 @@ public sealed class SessionCartIntegrationTests : IAsyncLifetime
         Assert.Equal(JsonSerializer.Serialize(started), JsonSerializer.Serialize(await ReadUpdateAsync(updates)));
 
         var request = CreateScanRequest(started.SessionId);
-        var addResponse = await _client.PostAsJsonAsync($"/api/v1/admin/sessions/{started.SessionId}/movements", request);
+        var addResponse = await _client.PostAsJsonAsync($"/api/v1/sessions/{started.SessionId}/movements", request);
         Assert.Equal(HttpStatusCode.OK, addResponse.StatusCode);
         var result = (await addResponse.Content.ReadFromJsonAsync<CartMovementResult>())!;
         var summary = result.Session;
@@ -102,8 +102,8 @@ public sealed class SessionCartIntegrationTests : IAsyncLifetime
 
         foreach (var route in new[]
         {
-            $"/api/v1/admin/sessions/{started.SessionId}",
-            $"/api/v1/admin/carts/{CartId}/session"
+            $"/api/v1/sessions/{started.SessionId}",
+            $"/api/v1/carts/{CartId}/session"
         })
         {
             Assert.Equal(expected, JsonSerializer.Serialize(await _client.GetFromJsonAsync<CartSummaryResponse>(route)));
@@ -111,21 +111,21 @@ public sealed class SessionCartIntegrationTests : IAsyncLifetime
         var joined = await hub.InvokeAsync<CartSummaryResponse?>("JoinCartGroup", CartId, CartToken);
         Assert.Equal(expected, JsonSerializer.Serialize(joined));
         _client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", _factory.CreateToken("Admin"));
-        var all = (await _client.GetFromJsonAsync<List<CartSummaryResponse>>("/api/v1/admin/sessions"))!;
+        var all = (await _client.GetFromJsonAsync<List<CartSummaryResponse>>("/api/v1/sessions"))!;
         Assert.Equal(expected, JsonSerializer.Serialize(Assert.Single(all)));
 
-        var retry = await _client.PostAsJsonAsync($"/api/v1/admin/sessions/{started.SessionId}/movements", request);
+        var retry = await _client.PostAsJsonAsync($"/api/v1/sessions/{started.SessionId}/movements", request);
         Assert.Equal(HttpStatusCode.OK, retry.StatusCode);
         Assert.Equal(expected, JsonSerializer.Serialize((await retry.Content.ReadFromJsonAsync<CartMovementResult>())!.Session));
 
-        var closeResponse = await _client.PostAsJsonAsync($"/api/v1/admin/sessions/{started.SessionId}/close",
+        var closeResponse = await _client.PostAsJsonAsync($"/api/v1/sessions/{started.SessionId}/close",
             new CloseSessionRequest(_userId, CloseReason.StaffClosed));
         Assert.Equal(HttpStatusCode.OK, closeResponse.StatusCode);
         var closed = (await closeResponse.Content.ReadFromJsonAsync<CartSummaryResponse>())!;
         Assert.Equal("closed", closed.Status);
         Assert.Equal(_userId, closed.ClosedByUserId);
         Assert.Equal(JsonSerializer.Serialize(closed), JsonSerializer.Serialize(await ReadUpdateAsync(updates)));
-        var closedRetry = await _client.PostAsJsonAsync($"/api/v1/admin/sessions/{started.SessionId}/movements", request);
+        var closedRetry = await _client.PostAsJsonAsync($"/api/v1/sessions/{started.SessionId}/movements", request);
         Assert.Equal(HttpStatusCode.OK, closedRetry.StatusCode);
         Assert.Equal(JsonSerializer.Serialize(closed),
             JsonSerializer.Serialize((await closedRetry.Content.ReadFromJsonAsync<CartMovementResult>())!.Session));
@@ -139,7 +139,7 @@ public sealed class SessionCartIntegrationTests : IAsyncLifetime
         for (var index = 0; index < 2; index++)
         {
             Assert.Equal(HttpStatusCode.OK,
-                (await _client.PostAsJsonAsync($"/api/v1/admin/sessions/{session.SessionId}/movements", CreateScanRequest(session.SessionId))).StatusCode);
+                (await _client.PostAsJsonAsync($"/api/v1/sessions/{session.SessionId}/movements", CreateScanRequest(session.SessionId))).StatusCode);
         }
         await _factory.InDatabaseAsync(async db =>
         {
@@ -147,7 +147,7 @@ public sealed class SessionCartIntegrationTests : IAsyncLifetime
             (await db.ProductVariants.SingleAsync()).PriceMinor = 999;
             await db.SaveChangesAsync();
         });
-        var response = await _client.PostAsJsonAsync($"/api/v1/admin/sessions/{session.SessionId}/close", new CloseSessionRequest());
+        var response = await _client.PostAsJsonAsync($"/api/v1/sessions/{session.SessionId}/close", new CloseSessionRequest());
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         var closed = (await response.Content.ReadFromJsonAsync<CartSummaryResponse>())!;
         Assert.Equal(100, closed.TotalMinor);
@@ -161,14 +161,14 @@ public sealed class SessionCartIntegrationTests : IAsyncLifetime
         await AddOtherCartAsync();
         var first = await StartAsync(new StartSessionRequest(CartId, "NFC-TEST"));
         Assert.Equal(HttpStatusCode.OK,
-            (await _client.PostAsJsonAsync($"/api/v1/admin/sessions/{first.SessionId}/movements", CreateScanRequest(first.SessionId))).StatusCode);
+            (await _client.PostAsJsonAsync($"/api/v1/sessions/{first.SessionId}/movements", CreateScanRequest(first.SessionId))).StatusCode);
         Assert.Equal(HttpStatusCode.OK,
-            (await _client.PostAsJsonAsync($"/api/v1/admin/sessions/{first.SessionId}/close",
+            (await _client.PostAsJsonAsync($"/api/v1/sessions/{first.SessionId}/close",
                 new CloseSessionRequest(_userId, CloseReason.Abandoned))).StatusCode);
         var second = await StartAsync(new StartSessionRequest("C-OTHER"));
 
         _client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", _factory.CreateToken("Admin"));
-        var sessions = (await _client.GetFromJsonAsync<List<CartSummaryResponse>>("/api/v1/admin/sessions"))!;
+        var sessions = (await _client.GetFromJsonAsync<List<CartSummaryResponse>>("/api/v1/sessions"))!;
         Assert.Equal(2, sessions.Count);
         Assert.Equal(second.SessionId, sessions[0].SessionId);
         var closed = sessions.Single(session => session.SessionId == first.SessionId);
@@ -184,7 +184,7 @@ public sealed class SessionCartIntegrationTests : IAsyncLifetime
         Assert.Equal("منتج", closed.Items[0].NameAr);
         Assert.True(closed.UpdatedAt >= closed.StartedAt);
         Assert.Empty(sessions[0].Items);
-        var detail = await _client.GetFromJsonAsync<CartSummaryResponse>($"/api/v1/admin/sessions/{first.SessionId}");
+        var detail = await _client.GetFromJsonAsync<CartSummaryResponse>($"/api/v1/sessions/{first.SessionId}");
         Assert.Equal(JsonSerializer.Serialize(detail), JsonSerializer.Serialize(closed));
     }
 
@@ -210,14 +210,14 @@ public sealed class SessionCartIntegrationTests : IAsyncLifetime
         var first = await StartAsync(new StartSessionRequest(CartId));
         Assert.Equal(first.SessionId, (await ReadUpdateAsync(adminUpdates)).SessionId);
         Assert.Equal(first.SessionId, (await ReadUpdateAsync(cartUpdates)).SessionId);
-        var secondResponse = await _client.PostAsJsonAsync("/api/v1/admin/sessions", new StartSessionRequest("C-OTHER"));
+        var secondResponse = await _client.PostAsJsonAsync("/api/v1/sessions", new StartSessionRequest("C-OTHER"));
         Assert.Equal(HttpStatusCode.Created, secondResponse.StatusCode);
         var second = (await secondResponse.Content.ReadFromJsonAsync<CartSummaryResponse>())!;
         Assert.Equal(second.SessionId, (await ReadUpdateAsync(adminUpdates)).SessionId);
         Assert.Equal(second.SessionId, (await ReadUpdateAsync(otherCartUpdates)).SessionId);
 
         Assert.Equal(HttpStatusCode.OK,
-            (await _client.PostAsJsonAsync($"/api/v1/admin/sessions/{first.SessionId}/movements", CreateScanRequest(first.SessionId))).StatusCode);
+            (await _client.PostAsJsonAsync($"/api/v1/sessions/{first.SessionId}/movements", CreateScanRequest(first.SessionId))).StatusCode);
         var added = await ReadUpdateAsync(adminUpdates);
         Assert.Equal(first.SessionId, added.SessionId);
         Assert.Equal(100, added.TotalMinor);
@@ -228,11 +228,11 @@ public sealed class SessionCartIntegrationTests : IAsyncLifetime
         Assert.True(added.UpdatedAt >= first.UpdatedAt);
         Assert.True(long.Parse(added.Version) > long.Parse(first.Version));
         Assert.Equal(JsonSerializer.Serialize(added), JsonSerializer.Serialize(await ReadUpdateAsync(cartUpdates)));
-        var current = await _client.GetFromJsonAsync<CartSummaryResponse>($"/api/v1/admin/sessions/{first.SessionId}");
+        var current = await _client.GetFromJsonAsync<CartSummaryResponse>($"/api/v1/sessions/{first.SessionId}");
         Assert.Equal(JsonSerializer.Serialize(current), JsonSerializer.Serialize(added));
 
         Assert.Equal(HttpStatusCode.OK,
-            (await _client.PostAsJsonAsync($"/api/v1/admin/sessions/{first.SessionId}/close",
+            (await _client.PostAsJsonAsync($"/api/v1/sessions/{first.SessionId}/close",
                 new CloseSessionRequest(Reason: CloseReason.Abandoned))).StatusCode);
         var abandoned = await ReadUpdateAsync(adminUpdates);
         Assert.Equal("abandoned", abandoned.Status);
@@ -241,7 +241,7 @@ public sealed class SessionCartIntegrationTests : IAsyncLifetime
         Assert.Equal("abandoned", (await ReadUpdateAsync(cartUpdates)).Status);
 
         Assert.Equal(HttpStatusCode.OK,
-            (await _client.PostAsync($"/api/v1/admin/sessions/{second.SessionId}/checkout", null)).StatusCode);
+            (await _client.PostAsync($"/api/v1/sessions/{second.SessionId}/checkout", null)).StatusCode);
         var closed = await ReadUpdateAsync(adminUpdates);
         Assert.Equal(second.SessionId, closed.SessionId);
         Assert.Equal("closed", closed.Status);
@@ -262,24 +262,24 @@ public sealed class SessionCartIntegrationTests : IAsyncLifetime
         await ReadUpdateAsync(updates);
 
         Assert.Equal(HttpStatusCode.Conflict,
-            (await _client.PostAsJsonAsync("/api/v1/admin/sessions", new StartSessionRequest(CartId))).StatusCode);
+            (await _client.PostAsJsonAsync("/api/v1/sessions", new StartSessionRequest(CartId))).StatusCode);
         _factory.SimulateSessionWriteRace = true;
         var movement = CreateScanRequest(session.SessionId);
         Assert.Equal(HttpStatusCode.Conflict,
-            (await _client.PostAsJsonAsync($"/api/v1/admin/sessions/{session.SessionId}/movements", movement)).StatusCode);
+            (await _client.PostAsJsonAsync($"/api/v1/sessions/{session.SessionId}/movements", movement)).StatusCode);
         await _factory.InDatabaseAsync(async db => Assert.Empty(await db.SessionItems.ToListAsync()));
 
         Assert.Equal(HttpStatusCode.OK,
-            (await _client.PostAsJsonAsync($"/api/v1/admin/sessions/{session.SessionId}/movements", movement)).StatusCode);
+            (await _client.PostAsJsonAsync($"/api/v1/sessions/{session.SessionId}/movements", movement)).StatusCode);
         var added = await ReadUpdateAsync(updates);
         Assert.Equal(100, added.TotalMinor);
         Assert.Single(added.Items);
 
         _factory.SimulateSessionWriteRace = true;
         Assert.Equal(HttpStatusCode.Conflict,
-            (await _client.PostAsJsonAsync($"/api/v1/admin/sessions/{session.SessionId}/close", new CloseSessionRequest())).StatusCode);
+            (await _client.PostAsJsonAsync($"/api/v1/sessions/{session.SessionId}/close", new CloseSessionRequest())).StatusCode);
         Assert.Equal(HttpStatusCode.OK,
-            (await _client.PostAsJsonAsync($"/api/v1/admin/sessions/{session.SessionId}/close", new CloseSessionRequest())).StatusCode);
+            (await _client.PostAsJsonAsync($"/api/v1/sessions/{session.SessionId}/close", new CloseSessionRequest())).StatusCode);
         Assert.Equal("closed", (await ReadUpdateAsync(updates)).Status);
         Assert.False(updates.Reader.TryRead(out _));
     }
@@ -348,23 +348,23 @@ public sealed class SessionCartIntegrationTests : IAsyncLifetime
     {
         var started = await StartAsync(new StartSessionRequest(CartId, "NFC-TEST"));
         Assert.Equal(_userId, started.UserId);
-        Assert.Equal(HttpStatusCode.Conflict, (await _client.PostAsJsonAsync("/api/v1/admin/sessions", new StartSessionRequest(CartId))).StatusCode);
-        Assert.Equal(HttpStatusCode.OK, (await _client.GetAsync($"/api/v1/admin/carts/{CartId}/session")).StatusCode);
-        var added = await _client.PostAsJsonAsync($"/api/v1/admin/sessions/{started.SessionId}/movements", CreateScanRequest(started.SessionId));
+        Assert.Equal(HttpStatusCode.Conflict, (await _client.PostAsJsonAsync("/api/v1/sessions", new StartSessionRequest(CartId))).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await _client.GetAsync($"/api/v1/carts/{CartId}/session")).StatusCode);
+        var added = await _client.PostAsJsonAsync($"/api/v1/sessions/{started.SessionId}/movements", CreateScanRequest(started.SessionId));
         Assert.Equal(HttpStatusCode.OK, added.StatusCode);
-        var summary = (await _client.GetFromJsonAsync<CartSummaryResponse>($"/api/v1/admin/sessions/{started.SessionId}"))!;
+        var summary = (await _client.GetFromJsonAsync<CartSummaryResponse>($"/api/v1/sessions/{started.SessionId}"))!;
         Assert.Equal(100, summary.TotalMinor); Assert.Equal("منتج", Assert.Single(summary.Items).NameAr);
         await _factory.InDatabaseAsync(async db =>
         {
             (await db.ProductVariants.SingleAsync()).PriceMinor = 999;
             await db.SaveChangesAsync();
         });
-        var close = await _client.PostAsync($"/api/v1/admin/sessions/{started.SessionId}/checkout", null);
+        var close = await _client.PostAsync($"/api/v1/sessions/{started.SessionId}/checkout", null);
         Assert.Equal(HttpStatusCode.OK, close.StatusCode);
         Assert.Equal(100, (await close.Content.ReadFromJsonAsync<CheckoutResponseDto>())!.TotalPaidMinor);
-        Assert.Equal("closed", (await _client.GetFromJsonAsync<CartSummaryResponse>($"/api/v1/admin/sessions/{started.SessionId}"))!.Status);
-        Assert.Equal(HttpStatusCode.NotFound, (await _client.GetAsync($"/api/v1/admin/carts/{CartId}/session")).StatusCode);
-        Assert.Equal(HttpStatusCode.Conflict, (await _client.PostAsJsonAsync($"/api/v1/admin/sessions/{started.SessionId}/close", new CloseSessionRequest())).StatusCode);
+        Assert.Equal("closed", (await _client.GetFromJsonAsync<CartSummaryResponse>($"/api/v1/sessions/{started.SessionId}"))!.Status);
+        Assert.Equal(HttpStatusCode.NotFound, (await _client.GetAsync($"/api/v1/carts/{CartId}/session")).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await _client.PostAsJsonAsync($"/api/v1/sessions/{started.SessionId}/close", new CloseSessionRequest())).StatusCode);
         await _factory.InDatabaseAsync(async db =>
         {
             Assert.Equal(100, (await db.SessionItems.SingleAsync()).UnitPriceMinor);
@@ -375,12 +375,12 @@ public sealed class SessionCartIntegrationTests : IAsyncLifetime
     [Fact]
     public async Task UserIdStartCanBeClosedAndRemovedDuplicateRoutesReturnNotFound()
     {
-        var response = await _client.PostAsJsonAsync("/api/v1/admin/sessions", new StartSessionRequest(CartId, UserId: _userId));
+        var response = await _client.PostAsJsonAsync("/api/v1/sessions", new StartSessionRequest(CartId, UserId: _userId));
         Assert.Equal(HttpStatusCode.Created, response.StatusCode);
         var session = (await response.Content.ReadFromJsonAsync<CartSummaryResponse>())!;
-        Assert.Equal(_userId, (await _client.GetFromJsonAsync<CartSummaryResponse>($"/api/v1/admin/sessions/{session.SessionId}"))!.UserId);
-        Assert.Equal(HttpStatusCode.OK, (await _client.PostAsJsonAsync($"/api/v1/admin/sessions/{session.SessionId}/close", new CloseSessionRequest(Reason: CloseReason.Abandoned))).StatusCode);
-        Assert.Equal("abandoned", (await _client.GetFromJsonAsync<CartSummaryResponse>($"/api/v1/admin/sessions/{session.SessionId}"))!.Status);
+        Assert.Equal(_userId, (await _client.GetFromJsonAsync<CartSummaryResponse>($"/api/v1/sessions/{session.SessionId}"))!.UserId);
+        Assert.Equal(HttpStatusCode.OK, (await _client.PostAsJsonAsync($"/api/v1/sessions/{session.SessionId}/close", new CloseSessionRequest(Reason: CloseReason.Abandoned))).StatusCode);
+        Assert.Equal("abandoned", (await _client.GetFromJsonAsync<CartSummaryResponse>($"/api/v1/sessions/{session.SessionId}"))!.Status);
 
         Assert.Equal(HttpStatusCode.NotFound, (await _client.PostAsJsonAsync("/api/cart/session/start", new { cartId = CartId })).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await _client.GetAsync($"/api/cart/{session.SessionId}")).StatusCode);
@@ -395,18 +395,18 @@ public sealed class SessionCartIntegrationTests : IAsyncLifetime
         Assert.Equal(120, (await TelemetryAsync(80)).NextReportIntervalSeconds);
         var low = await TelemetryAsync(8);
         Assert.Equal("active", low.Status); Assert.Equal(60, low.NextReportIntervalSeconds);
-        Assert.Equal(HttpStatusCode.OK, (await _client.PostAsync($"/api/v1/admin/sessions/{started.SessionId}/checkout", null)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await _client.PostAsync($"/api/v1/sessions/{started.SessionId}/checkout", null)).StatusCode);
         await _factory.InDatabaseAsync(async db => Assert.Equal(CartStatus.Disabled, (await db.Carts.SingleAsync()).Status));
-        Assert.Equal(HttpStatusCode.BadRequest, (await _client.PostAsJsonAsync("/api/v1/admin/sessions", new StartSessionRequest(CartId))).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await _client.PostAsJsonAsync("/api/v1/sessions", new StartSessionRequest(CartId))).StatusCode);
     }
 
     [Fact]
     public async Task IdleCriticalBatteryDisablesCartAndExplicitStatusCanReenableAfterCharging()
     {
         Assert.Equal("disabled", (await TelemetryAsync(9)).Status);
-        Assert.Equal(HttpStatusCode.OK, (await _client.PatchAsJsonAsync($"/api/carts/{CartId}", new UpdateCartTelemetryRequest(95, "v2", CartStatus.Active))).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await _client.PatchAsJsonAsync($"/api/v1/carts/{CartId}/telemetry", new UpdateCartTelemetryRequest(95, "v2", CartStatus.Active))).StatusCode);
         await StartAsync(new StartSessionRequest(CartId));
-        Assert.Equal(HttpStatusCode.BadRequest, (await _client.PatchAsJsonAsync($"/api/carts/{CartId}", new UpdateCartTelemetryRequest(101, null))).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await _client.PatchAsJsonAsync($"/api/v1/carts/{CartId}/telemetry", new UpdateCartTelemetryRequest(101, null))).StatusCode);
     }
 
     [Fact]
@@ -417,12 +417,12 @@ public sealed class SessionCartIntegrationTests : IAsyncLifetime
         foreach (var token in new[] { "wrong", "" })
         {
             _client.DefaultRequestHeaders.Remove("X-Cart-Token"); _client.DefaultRequestHeaders.Add("X-Cart-Token", token);
-            Assert.Equal(HttpStatusCode.Unauthorized, (await _client.PatchAsJsonAsync($"/api/carts/{CartId}", new UpdateCartTelemetryRequest(90, null))).StatusCode);
+            Assert.Equal(HttpStatusCode.Unauthorized, (await _client.PatchAsJsonAsync($"/api/v1/carts/{CartId}/telemetry", new UpdateCartTelemetryRequest(90, null))).StatusCode);
         }
         _client.DefaultRequestHeaders.Remove("X-Cart-Token");
         _client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", _factory.CreateToken("Staff"));
-        Assert.Equal(HttpStatusCode.Forbidden, (await _client.GetAsync($"/api/v1/admin/sessions/{session.SessionId}")).StatusCode);
-        Assert.Equal(HttpStatusCode.Forbidden, (await _client.GetAsync($"/api/v1/admin/carts/{CartId}/session")).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await _client.GetAsync($"/api/v1/sessions/{session.SessionId}")).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await _client.GetAsync($"/api/v1/carts/{CartId}/session")).StatusCode);
     }
 
     [Fact]
@@ -432,7 +432,7 @@ public sealed class SessionCartIntegrationTests : IAsyncLifetime
         var now = DateTime.UtcNow;
         var mismatch = new CartMovementRequest(Guid.NewGuid(), Guid.NewGuid(), 1, Guid.NewGuid(), now, now,
             [new(CartItemAction.Enter, "ITEM-1", Confidence: 0.99f)], new(0, 100, true));
-        var response = await _client.PostAsJsonAsync($"/api/v1/admin/sessions/{session.SessionId}/movements", mismatch);
+        var response = await _client.PostAsJsonAsync($"/api/v1/sessions/{session.SessionId}/movements", mismatch);
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.Equal("UNIDENTIFIED_WEIGHT", (await response.Content.ReadFromJsonAsync<CartMovementResult>())!.Movement.ReasonCode);
         await _factory.InDatabaseAsync(async db =>
@@ -442,17 +442,17 @@ public sealed class SessionCartIntegrationTests : IAsyncLifetime
             (await db.Products.SingleAsync()).IsActive = false;
             await db.SaveChangesAsync();
         });
-        var unavailable = await _client.PostAsJsonAsync($"/api/v1/admin/sessions/{session.SessionId}/movements", CreateScanRequest(session.SessionId) with { Sequence = 2 });
+        var unavailable = await _client.PostAsJsonAsync($"/api/v1/sessions/{session.SessionId}/movements", CreateScanRequest(session.SessionId) with { Sequence = 2 });
         Assert.Equal("PRODUCT_UNAVAILABLE", Assert.Single((await unavailable.Content.ReadFromJsonAsync<CartMovementResult>())!.Movement.Items).ReasonCode);
-        Assert.Equal(100, (await _client.GetFromJsonAsync<CartSummaryResponse>($"/api/v1/admin/sessions/{session.SessionId}"))!.TotalMinor);
+        Assert.Equal(100, (await _client.GetFromJsonAsync<CartSummaryResponse>($"/api/v1/sessions/{session.SessionId}"))!.TotalMinor);
     }
     [Fact]
     public async Task SessionRequestValidationIsPreservedAcrossMergedDtos()
     {
-        Assert.Equal(HttpStatusCode.BadRequest, (await _client.PostAsJsonAsync("/api/v1/admin/sessions", new StartSessionRequest(CartId, "NFC-TEST", _userId))).StatusCode);
-        Assert.Equal(HttpStatusCode.NotFound, (await _client.PostAsJsonAsync("/api/v1/admin/sessions", new StartSessionRequest("missing"))).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await _client.PostAsJsonAsync("/api/v1/sessions", new StartSessionRequest(CartId, "NFC-TEST", _userId))).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await _client.PostAsJsonAsync("/api/v1/sessions", new StartSessionRequest("missing"))).StatusCode);
         var started = await StartAsync(new StartSessionRequest(CartId));
-        Assert.Equal(HttpStatusCode.BadRequest, (await _client.PostAsJsonAsync($"/api/v1/admin/sessions/{started.SessionId}/close", new CloseSessionRequest(Reason: (CloseReason)999))).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await _client.PostAsJsonAsync($"/api/v1/sessions/{started.SessionId}/close", new CloseSessionRequest(Reason: (CloseReason)999))).StatusCode);
     }
 
     [Fact]
@@ -476,7 +476,7 @@ public sealed class SessionCartIntegrationTests : IAsyncLifetime
         Assert.Equal("open", started.Status);
         Assert.Empty(started.Items);
         Assert.Equal(HttpStatusCode.OK,
-            (await _client.PostAsJsonAsync($"/api/v1/admin/sessions/{session.SessionId}/movements", CreateScanRequest(session.SessionId))).StatusCode);
+            (await _client.PostAsJsonAsync($"/api/v1/sessions/{session.SessionId}/movements", CreateScanRequest(session.SessionId))).StatusCode);
         var firstUpdate = await ReadUpdateAsync(updates);
         Assert.Equal(session.SessionId, firstUpdate.SessionId);
         Assert.Equal(CartId, firstUpdate.CartId);
@@ -485,16 +485,16 @@ public sealed class SessionCartIntegrationTests : IAsyncLifetime
         Assert.Equal(_variantId, Assert.Single(firstUpdate.Items).VariantId);
 
         Assert.Equal(HttpStatusCode.OK,
-            (await _client.PostAsJsonAsync($"/api/v1/admin/sessions/{session.SessionId}/movements", CreateScanRequest(session.SessionId))).StatusCode);
+            (await _client.PostAsJsonAsync($"/api/v1/sessions/{session.SessionId}/movements", CreateScanRequest(session.SessionId))).StatusCode);
         var secondUpdate = await ReadUpdateAsync(updates);
         Assert.Equal(200, secondUpdate.TotalMinor);
         Assert.Equal(2, secondUpdate.ItemsCount);
         Assert.Equal(2, secondUpdate.Items.Count);
         Assert.All(secondUpdate.Items, item => Assert.Equal("منتج", item.NameAr));
-        var current = await _client.GetFromJsonAsync<CartSummaryResponse>($"/api/v1/admin/sessions/{session.SessionId}");
+        var current = await _client.GetFromJsonAsync<CartSummaryResponse>($"/api/v1/sessions/{session.SessionId}");
         Assert.Equal(JsonSerializer.Serialize(current), JsonSerializer.Serialize(secondUpdate));
         Assert.Equal(HttpStatusCode.OK,
-            (await _client.PostAsync($"/api/v1/admin/sessions/{session.SessionId}/checkout", null)).StatusCode);
+            (await _client.PostAsync($"/api/v1/sessions/{session.SessionId}/checkout", null)).StatusCode);
         var closed = await ReadUpdateAsync(updates);
         Assert.Equal("closed", closed.Status);
         Assert.Equal(200, closed.TotalMinor);
@@ -520,24 +520,24 @@ public sealed class SessionCartIntegrationTests : IAsyncLifetime
         var session = await StartAsync(new StartSessionRequest(CartId));
         await TelemetryAsync(8);
         _factory.SimulateSessionWriteRace = true;
-        Assert.Equal(HttpStatusCode.Conflict, (await _client.PostAsJsonAsync($"/api/v1/admin/sessions/{session.SessionId}/close", new CloseSessionRequest())).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await _client.PostAsJsonAsync($"/api/v1/sessions/{session.SessionId}/close", new CloseSessionRequest())).StatusCode);
         await _factory.InDatabaseAsync(async db =>
         {
             Assert.Equal(SessionStatus.Open, (await db.Sessions.SingleAsync()).Status);
             Assert.Equal(CartStatus.Active, (await db.Carts.SingleAsync()).Status);
         });
-        Assert.Equal(HttpStatusCode.OK, (await _client.PostAsJsonAsync($"/api/v1/admin/sessions/{session.SessionId}/close", new CloseSessionRequest())).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await _client.PostAsJsonAsync($"/api/v1/sessions/{session.SessionId}/close", new CloseSessionRequest())).StatusCode);
     }
 
     private async Task<CartSummaryResponse> StartAsync(StartSessionRequest request)
     {
-        var response = await _client.PostAsJsonAsync("/api/v1/admin/sessions", request);
+        var response = await _client.PostAsJsonAsync("/api/v1/sessions", request);
         Assert.Equal(HttpStatusCode.Created, response.StatusCode);
         return (await response.Content.ReadFromJsonAsync<CartSummaryResponse>())!;
     }
     private async Task<CartTelemetryResponse> TelemetryAsync(short battery)
     {
-        var response = await _client.PatchAsJsonAsync($"/api/carts/{CartId}", new UpdateCartTelemetryRequest(battery, null));
+        var response = await _client.PatchAsJsonAsync($"/api/v1/carts/{CartId}/telemetry", new UpdateCartTelemetryRequest(battery, null));
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         return (await response.Content.ReadFromJsonAsync<CartTelemetryResponse>())!;
     }

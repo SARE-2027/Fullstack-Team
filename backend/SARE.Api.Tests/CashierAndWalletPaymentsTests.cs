@@ -116,12 +116,12 @@ public sealed class CashierAndWalletPaymentsTests : IAsyncLifetime
 
         // Staff looks up by reference code & confirms via HTTP
         _client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", _factory.CreateToken(UserRoles.Staff, subject: _staffId.ToString()));
-        var byRef = await _client.GetFromJsonAsync<CashierQueueItemResponse>($"/api/v1/staff/payments/by-reference/{initiated.Payment.ReferenceCode}");
+        var byRef = await _client.GetFromJsonAsync<CashierQueueItemResponse>($"/api/v1/payments/by-reference/{initiated.Payment.ReferenceCode}");
         Assert.NotNull(byRef);
         Assert.Equal(initiated.Payment.Id, byRef.PaymentId);
 
         var confirmResponse = await _client.PostAsJsonAsync(
-            $"/api/v1/staff/payments/{initiated.Payment.Id}/confirm",
+            $"/api/v1/payments/{initiated.Payment.Id}/confirm",
             new StaffPaymentDecisionRequest("Cash received"));
         Assert.Equal(HttpStatusCode.OK, confirmResponse.StatusCode);
         var confirmed = await confirmResponse.Content.ReadFromJsonAsync<PaymentTransactionResponse>();
@@ -160,7 +160,7 @@ public sealed class CashierAndWalletPaymentsTests : IAsyncLifetime
 
         // 1. Staff cash top-up of 50 EGP (5000 minor) with idempotency
         _client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", staffToken);
-        var topUp1 = await _client.PostAsJsonAsync($"/api/v1/admin/wallets/{_customerId}/topup",
+        var topUp1 = await _client.PostAsJsonAsync($"/api/v1/wallets/{_customerId}/topup",
             new AdminWalletTopUpRequest(5000, "wallet-cash-1", "Initial cash deposit"));
         Assert.Equal(HttpStatusCode.OK, topUp1.StatusCode);
         var walletAfter1 = await topUp1.Content.ReadFromJsonAsync<WalletResponse>();
@@ -168,13 +168,13 @@ public sealed class CashierAndWalletPaymentsTests : IAsyncLifetime
         Assert.Single(walletAfter1.RecentEntries);
 
         // Idempotent replay does NOT double-credit
-        var replay = await _client.PostAsJsonAsync($"/api/v1/admin/wallets/{_customerId}/topup",
+        var replay = await _client.PostAsJsonAsync($"/api/v1/wallets/{_customerId}/topup",
             new AdminWalletTopUpRequest(5000, "wallet-cash-1", "Initial cash deposit"));
         Assert.Equal(HttpStatusCode.OK, replay.StatusCode);
         Assert.Equal(5000, (await replay.Content.ReadFromJsonAsync<WalletResponse>())!.BalanceMinor);
 
         // Reusing same key with different amount -> 409
-        var conflict = await _client.PostAsJsonAsync($"/api/v1/admin/wallets/{_customerId}/topup",
+        var conflict = await _client.PostAsJsonAsync($"/api/v1/wallets/{_customerId}/topup",
             new AdminWalletTopUpRequest(9000, "wallet-cash-1"));
         Assert.Equal(HttpStatusCode.Conflict, conflict.StatusCode);
 

@@ -51,7 +51,7 @@ These use the connection's JWT and do not require a device join. Configure
 
 | Method | Arguments | Policy and result |
 | --- | --- | --- |
-| JoinSessionsGroup | None. | Admin; subscribes to SessionUpdated for all carts. Initial collection: GET /api/v1/admin/sessions. |
+| JoinSessionsGroup | None. | Admin; subscribes to SessionUpdated for all carts. Initial collection: GET /api/v1/sessions. |
 | LeaveSessionsGroup | None. | Admin; unsubscribes from all-session updates. |
 | SetCartRegistrationOpen | open (bool). | Admin; opens/closes anonymous RegisterCart and returns the new state. In-memory, closed by default. |
 | GetCartRegistrationOpen | None. | Admin; returns whether RegisterCart is currently open. |
@@ -61,7 +61,7 @@ recount methods, even when connected with an Admin JWT. Admin role
 checks here protect subscription to all sessions; devices need their hardware
 credential and bound session, not a customer JWT or an Admin role.
 
-For administrative operations under `/api/v1/admin/sessions/{sessionId}`, use
+For administrative operations under `/api/v1/sessions/{sessionId}`, use
 `POST audit/start`, `audit/remove-item`, `audit/commit`,
 and `staff-request`. Exact bodies, scanner routing
 and approval procedure: [cart-staff-audit.md](cart-staff-audit.md).
@@ -109,7 +109,7 @@ current session state, including after closure, without broadcasting again.
 Start/close have no event IDs; after a lost reply, join/read to discover their result.
 
 The old ProcessItemDetection method is removed. HTTP item processing uses
-POST /api/v1/admin/sessions/{sessionId}/movements; the former /items route is removed.
+POST /api/v1/sessions/{sessionId}/movements; the former /items route is removed.
 Notifications are best effort with snapshot recovery, not a durable replay log.
 
 ## Internal helpers

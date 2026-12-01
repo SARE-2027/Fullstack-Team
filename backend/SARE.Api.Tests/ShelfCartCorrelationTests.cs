@@ -45,11 +45,11 @@ public sealed class ShelfCartCorrelationTests : IAsyncLifetime
             await db.SaveChangesAsync();
         });
 
-        var cartResp = await _client.PostAsJsonAsync("/api/v1/admin/carts", new CreateCartRequest("pi-v1"));
+        var cartResp = await _client.PostAsJsonAsync("/api/v1/carts", new CreateCartRequest("pi-v1"));
         Assert.Equal(HttpStatusCode.Created, cartResp.StatusCode);
         _cart = (await cartResp.Content.ReadFromJsonAsync<CartRegistrationResponse>())!;
 
-        var shelfResp = await _client.PostAsJsonAsync("/api/v1/admin/shelves", new CreateShelfRequest("Juice-Shelf", _variantId));
+        var shelfResp = await _client.PostAsJsonAsync("/api/v1/shelves", new CreateShelfRequest("Juice-Shelf", _variantId));
         Assert.Equal(HttpStatusCode.Created, shelfResp.StatusCode);
         _shelf = (await shelfResp.Content.ReadFromJsonAsync<ShelfRegistrationResponse>())!;
     }
@@ -158,7 +158,7 @@ public sealed class ShelfCartCorrelationTests : IAsyncLifetime
         Assert.Equal("Accepted", enter.Movement.Status);
 
         var movements = await _client.GetFromJsonAsync<List<ShelfMovementResponse>>(
-            $"/api/v1/admin/shelves/{_shelf.ShelfId}/movements");
+            $"/api/v1/shelves/{_shelf.ShelfId}/movements");
         var expired = movements!.Single(m => m.Id == expiredPickup.Movement.Id);
         var anom = movements!.Single(m => m.Id == anomaly.Movement.Id);
         Assert.False(expired.IsMatched);

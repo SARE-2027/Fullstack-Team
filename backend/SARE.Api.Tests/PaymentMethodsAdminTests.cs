@@ -51,19 +51,19 @@ public sealed class PaymentMethodsAdminTests : IAsyncLifetime
     public async Task AdminCanCreateUpdateAndTogglePaymentMethodsWithoutRestart()
     {
         // Unauthenticated -> 401
-        Assert.Equal(HttpStatusCode.Unauthorized, (await _client.GetAsync("/api/v1/admin/payment-methods")).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await _client.GetAsync("/api/v1/payment-methods/manage")).StatusCode);
 
         // Staff / Customer -> 403
         _client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", _factory.CreateToken(UserRoles.Staff));
-        Assert.Equal(HttpStatusCode.Forbidden, (await _client.GetAsync("/api/v1/admin/payment-methods")).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await _client.GetAsync("/api/v1/payment-methods/manage")).StatusCode);
         _client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", _factory.CreateToken(UserRoles.Customer));
-        Assert.Equal(HttpStatusCode.Forbidden, (await _client.GetAsync("/api/v1/admin/payment-methods")).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await _client.GetAsync("/api/v1/payment-methods/manage")).StatusCode);
 
         // Admin access
         _client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", _factory.CreateToken(UserRoles.Admin));
 
         // Unknown provider rejected (BusinessRuleException -> 400 BadRequest)
-        var badProvider = await _client.PostAsJsonAsync("/api/v1/admin/payment-methods", new CreatePaymentMethodRequest(
+        var badProvider = await _client.PostAsJsonAsync("/api/v1/payment-methods", new CreatePaymentMethodRequest(
             Code: "fawry_test",
             ProviderKey: "unregistered_provider",
             NameAr: "فوري",
@@ -71,7 +71,7 @@ public sealed class PaymentMethodsAdminTests : IAsyncLifetime
         Assert.Equal(HttpStatusCode.BadRequest, badProvider.StatusCode);
 
         // Create second InstaPay branch method reusing the pluggable instapay provider
-        var createdResponse = await _client.PostAsJsonAsync("/api/v1/admin/payment-methods", new CreatePaymentMethodRequest(
+        var createdResponse = await _client.PostAsJsonAsync("/api/v1/payment-methods", new CreatePaymentMethodRequest(
             Code: "instapay_vip",
             ProviderKey: "instapay",
             NameAr: "إنستا باي VIP",
@@ -89,12 +89,12 @@ public sealed class PaymentMethodsAdminTests : IAsyncLifetime
         Assert.True(created.HandlerAvailable);
 
         // Duplicate code -> 409
-        var duplicate = await _client.PostAsJsonAsync("/api/v1/admin/payment-methods", new CreatePaymentMethodRequest(
+        var duplicate = await _client.PostAsJsonAsync("/api/v1/payment-methods", new CreatePaymentMethodRequest(
             Code: "instapay_vip", ProviderKey: "instapay", NameAr: "مكرر", NameEn: "Dup"));
         Assert.Equal(HttpStatusCode.Conflict, duplicate.StatusCode);
 
         // Update Vodafone Cash phone live
-        var updateResponse = await _client.PutAsJsonAsync("/api/v1/admin/payment-methods/vodafone_cash", new UpdatePaymentMethodRequest(
+        var updateResponse = await _client.PutAsJsonAsync("/api/v1/payment-methods/vodafone_cash", new UpdatePaymentMethodRequest(
             NameAr: "فودافون كاش المحدث",
             NameEn: "Vodafone Cash Updated",
             DescriptionAr: "تحويل فوري",
@@ -115,7 +115,7 @@ public sealed class PaymentMethodsAdminTests : IAsyncLifetime
         Assert.Contains("01099887766", updated!.SettingsJson!);
 
         // Disable via PATCH -> disappears immediately from public list
-        var disableResponse = await _client.PatchAsJsonAsync("/api/v1/admin/payment-methods/instapay_vip/status",
+        var disableResponse = await _client.PatchAsJsonAsync("/api/v1/payment-methods/instapay_vip/status",
             new UpdatePaymentMethodStatusRequest(false));
         Assert.Equal(HttpStatusCode.OK, disableResponse.StatusCode);
 

@@ -12,7 +12,7 @@ public sealed class ProductOptionsEndpointsTests : IAsyncLifetime
     private readonly CatalogApiFactory _factory = new();
     private HttpClient _client = null!;
     private readonly Guid _productId = Guid.NewGuid();
-    private string Route => $"/api/v1/admin/products/{_productId}/options";
+    private string Route => $"/api/v1/products/{_productId}/options";
     public async Task InitializeAsync()
     {
         _client = _factory.CreateClient();
@@ -46,11 +46,11 @@ public sealed class ProductOptionsEndpointsTests : IAsyncLifetime
         Assert.All(option.Values, value => Assert.NotEqual(Guid.Empty, value.Id));
         Assert.Equal("Red", option.Values[0].ValueEn);
         Assert.Equal("أحمر", option.Values[0].ValueAr);
-        Assert.Equal($"{Route}/{option.Id}", response.Headers.Location!.AbsolutePath);
+        Assert.Equal($"{Route}/{option.Id}/manage", response.Headers.Location!.AbsolutePath);
         var saved = (await _client.GetFromJsonAsync<ProductOptionResponse>(response.Headers.Location))!;
         Assert.Equal(option.Values.Select(value => value.Id).Order(), saved.Values.Select(value => value.Id).Order());
 
-        var variantResponse = await _client.PostAsJsonAsync($"/api/v1/admin/products/{_productId}/variants",
+        var variantResponse = await _client.PostAsJsonAsync($"/api/v1/products/{_productId}/variants",
             new VariantRequest("WITH-VALUES", 100, 50, true, [option.Values[0].Id]));
         Assert.Equal(HttpStatusCode.Created, variantResponse.StatusCode);
         var variant = (await variantResponse.Content.ReadFromJsonAsync<ProductVariantResponse>())!;
@@ -93,7 +93,7 @@ public sealed class ProductOptionsEndpointsTests : IAsyncLifetime
         Assert.Equal(HttpStatusCode.Conflict,
             (await _client.PostAsJsonAsync($"{Route}/with-values", request)).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound,
-            (await _client.PostAsJsonAsync($"/api/v1/admin/products/{Guid.NewGuid()}/options/with-values", request)).StatusCode);
+            (await _client.PostAsJsonAsync($"/api/v1/products/{Guid.NewGuid()}/options/with-values", request)).StatusCode);
         await _factory.InDatabaseAsync(async db =>
         {
             Assert.Empty(await db.ProductOptions.ToListAsync());
@@ -108,22 +108,22 @@ public sealed class ProductOptionsEndpointsTests : IAsyncLifetime
         Assert.Equal(HttpStatusCode.Created, create.StatusCode);
         var option = (await create.Content.ReadFromJsonAsync<ProductOptionResponse>())!;
         Assert.Equal("Size", option.NameEn);
-        Assert.Equal($"{Route}/{option.Id}", create.Headers.Location!.AbsolutePath);
+        Assert.Equal($"{Route}/{option.Id}/manage", create.Headers.Location!.AbsolutePath);
         Assert.Equal(option.Id, (await _client.GetFromJsonAsync<ProductOptionResponse>(create.Headers.Location))!.Id);
-        Assert.Single((await _client.GetFromJsonAsync<List<ProductOptionResponse>>(Route))!);
+        Assert.Single((await _client.GetFromJsonAsync<List<ProductOptionResponse>>($"{Route}/manage"))!);
         Assert.Equal(HttpStatusCode.OK, (await _client.PutAsJsonAsync($"{Route}/{option.Id}", new ProductOptionRequest("حجم العبوة", "Pack size"))).StatusCode);
         var valuesRoute = $"{Route}/{option.Id}/values";
         var valueCreate = await _client.PostAsJsonAsync(valuesRoute, new ProductOptionValueRequest(" صغير ", " Small "));
         Assert.Equal(HttpStatusCode.Created, valueCreate.StatusCode);
         var value = (await valueCreate.Content.ReadFromJsonAsync<ProductOptionValueResponse>())!;
         Assert.Equal("Small", value.ValueEn);
-        Assert.Equal($"{valuesRoute}/{value.Id}", valueCreate.Headers.Location!.AbsolutePath);
+        Assert.Equal($"{valuesRoute}/{value.Id}/manage", valueCreate.Headers.Location!.AbsolutePath);
         Assert.Equal(value, await _client.GetFromJsonAsync<ProductOptionValueResponse>(valueCreate.Headers.Location));
-        Assert.Single((await _client.GetFromJsonAsync<List<ProductOptionValueResponse>>(valuesRoute))!);
+        Assert.Single((await _client.GetFromJsonAsync<List<ProductOptionValueResponse>>($"{valuesRoute}/manage"))!);
         Assert.Equal(HttpStatusCode.OK, (await _client.PutAsJsonAsync($"{valuesRoute}/{value.Id}", new ProductOptionValueRequest("كبير", "Large"))).StatusCode);
-        Assert.Equal("Large", (await _client.GetFromJsonAsync<ProductOptionValueResponse>($"{valuesRoute}/{value.Id}"))!.ValueEn);
+        Assert.Equal("Large", (await _client.GetFromJsonAsync<ProductOptionValueResponse>($"{valuesRoute}/{value.Id}/manage"))!.ValueEn);
         Assert.Equal(HttpStatusCode.NoContent, (await _client.DeleteAsync($"{valuesRoute}/{value.Id}")).StatusCode);
-        Assert.Equal(HttpStatusCode.NotFound, (await _client.GetAsync($"{valuesRoute}/{value.Id}")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await _client.GetAsync($"{valuesRoute}/{value.Id}/manage")).StatusCode);
         // Removing an unused option also removes its remaining values through the configured cascade.
         await _client.PostAsJsonAsync(valuesRoute, new ProductOptionValueRequest("وسط", "Medium"));
         Assert.Equal(HttpStatusCode.NoContent, (await _client.DeleteAsync($"{Route}/{option.Id}")).StatusCode);
@@ -150,21 +150,19 @@ public sealed class ProductOptionsEndpointsTests : IAsyncLifetime
         Assert.Equal(HttpStatusCode.Conflict, (await _client.DeleteAsync($"{Route}/{option.Id}")).StatusCode);
         Guid otherId = default;
         await _factory.InDatabaseAsync(async db => { otherId = (await db.Products.FirstAsync(product => product.Id != _productId)).Id; });
-        Assert.Equal(HttpStatusCode.NotFound, (await _client.GetAsync($"/api/v1/admin/products/{otherId}/options/{option.Id}")).StatusCode);
-        Assert.Equal(HttpStatusCode.NotFound, (await _client.DeleteAsync($"/api/v1/admin/products/{otherId}/options/{option.Id}/values/{used.Id}")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await _client.GetAsync($"/api/v1/products/{otherId}/options/{option.Id}/manage")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await _client.DeleteAsync($"/api/v1/products/{otherId}/options/{option.Id}/values/{used.Id}")).StatusCode);
         SetRole(null);
-        var publicRoute = $"/api/v1/products/{_productId}/options";
-        Assert.Single((await _client.GetFromJsonAsync<List<ProductOptionResponse>>(publicRoute))!);
-        Assert.Single((await _client.GetFromJsonAsync<ProductOptionResponse>($"{publicRoute}/{option.Id}"))!.Values);
-        Assert.Single((await _client.GetFromJsonAsync<List<ProductOptionValueResponse>>($"{publicRoute}/{option.Id}/values"))!);
-        Assert.Equal(HttpStatusCode.OK, (await _client.GetAsync($"{publicRoute}/{option.Id}/values/{used.Id}")).StatusCode);
-        Assert.Equal(HttpStatusCode.NotFound, (await _client.GetAsync($"{publicRoute}/{option.Id}/values/{unused.Id}")).StatusCode);
+        Assert.Single((await _client.GetFromJsonAsync<List<ProductOptionResponse>>(Route))!);
+        Assert.Single((await _client.GetFromJsonAsync<ProductOptionResponse>($"{Route}/{option.Id}"))!.Values);
+        Assert.Single((await _client.GetFromJsonAsync<List<ProductOptionValueResponse>>($"{Route}/{option.Id}/values"))!);
+        Assert.Equal(HttpStatusCode.OK, (await _client.GetAsync($"{Route}/{option.Id}/values/{used.Id}")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await _client.GetAsync($"{Route}/{option.Id}/values/{unused.Id}")).StatusCode);
         SetRole("staff");
-        var staffRoute = $"/api/v1/staff/products/{_productId}/options";
-        Assert.Equal(HttpStatusCode.OK, (await _client.GetAsync(staffRoute)).StatusCode);
-        Assert.Equal(HttpStatusCode.OK, (await _client.GetAsync($"{staffRoute}/{option.Id}")).StatusCode);
-        Assert.Equal(2, (await _client.GetFromJsonAsync<List<ProductOptionValueResponse>>($"{staffRoute}/{option.Id}/values"))!.Count);
-        Assert.Equal(HttpStatusCode.OK, (await _client.GetAsync($"{staffRoute}/{option.Id}/values/{unused.Id}")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await _client.GetAsync($"{Route}/manage")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await _client.GetAsync($"{Route}/{option.Id}/manage")).StatusCode);
+        Assert.Equal(2, (await _client.GetFromJsonAsync<List<ProductOptionValueResponse>>($"{Route}/{option.Id}/values/manage"))!.Count);
+        Assert.Equal(HttpStatusCode.OK, (await _client.GetAsync($"{Route}/{option.Id}/values/{unused.Id}/manage")).StatusCode);
     }
 
     [Theory]
@@ -175,13 +173,19 @@ public sealed class ProductOptionsEndpointsTests : IAsyncLifetime
     {
         SetRole(role);
         var optionId = Guid.NewGuid(); var valueId = Guid.NewGuid();
-        var options = new[] { ("GET", Route), ("GET", $"{Route}/{optionId}"), ("POST", Route), ("POST", $"{Route}/with-values"), ("PUT", $"{Route}/{optionId}"), ("DELETE", $"{Route}/{optionId}") };
-        var values = new[] { ("GET", $"{Route}/{optionId}/values"), ("GET", $"{Route}/{optionId}/values/{valueId}"), ("POST", $"{Route}/{optionId}/values"), ("PUT", $"{Route}/{optionId}/values/{valueId}"), ("DELETE", $"{Route}/{optionId}/values/{valueId}") };
+        var options = new[] { ("POST", Route), ("POST", $"{Route}/with-values"), ("PUT", $"{Route}/{optionId}"), ("DELETE", $"{Route}/{optionId}") };
+        var values = new[] { ("POST", $"{Route}/{optionId}/values"), ("PUT", $"{Route}/{optionId}/values/{valueId}"), ("DELETE", $"{Route}/{optionId}/values/{valueId}") };
         foreach (var (method, path) in options.Concat(values))
         {
             using var request = new HttpRequestMessage(new HttpMethod(method), path);
             if (method is "POST" or "PUT") request.Content = JsonContent.Create(new { nameAr = "حجم", nameEn = "Size", valueAr = "صغير", valueEn = "Small" });
             Assert.Equal(expected, (await _client.SendAsync(request)).StatusCode);
+        }
+
+        if (role != "staff")
+        {
+            foreach (var path in new[] { $"{Route}/manage", $"{Route}/{optionId}/manage", $"{Route}/{optionId}/values/manage", $"{Route}/{optionId}/values/{valueId}/manage" })
+                Assert.Equal(expected, (await _client.GetAsync(path)).StatusCode);
         }
     }
 

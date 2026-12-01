@@ -13,9 +13,8 @@ namespace SARE.Api.Tests;
 
 public sealed class ProductsEndpointsTests : IAsyncLifetime
 {
-    private const string AdminRoute = "/api/v1/admin/products";
-    private const string PublicRoute = "/api/v1/products";
-    private const string StaffRoute = "/api/v1/staff/products";
+    private const string Route = "/api/v1/products";
+    private const string ManageRoute = "/api/v1/products/manage";
     private const string DashboardRoute = "/api/v1/dashboard/products/summary";
     private readonly CatalogApiFactory _factory = new();
     private HttpClient _client = null!;
@@ -43,25 +42,25 @@ public sealed class ProductsEndpointsTests : IAsyncLifetime
             await context.SaveChangesAsync();
         });
         var request = new ProductRequest(category.Id, "منتج", "Product", null);
-        var create = await _client.PostAsJsonAsync(AdminRoute, request);
+        var create = await _client.PostAsJsonAsync(Route, request);
         Assert.Equal(HttpStatusCode.Created, create.StatusCode);
         var product = (await create.Content.ReadFromJsonAsync<ProductResponse>())!;
         Assert.Null(product.WeightTolerancePercent);
         Assert.Equal(3m, product.EffectiveWeightTolerancePercent);
 
-        var update = await _client.PutAsJsonAsync($"{AdminRoute}/{product.Id}",
+        var update = await _client.PutAsJsonAsync($"{Route}/{product.Id}",
             request with { WeightTolerancePercent = 7.5m });
         Assert.Equal(HttpStatusCode.OK, update.StatusCode);
-        var details = (await _client.GetFromJsonAsync<ProductDetailResponse>($"{AdminRoute}/{product.Id}"))!;
+        var details = (await _client.GetFromJsonAsync<ProductDetailResponse>($"{Route}/{product.Id}/manage"))!;
         Assert.Equal(7.5m, details.Product.WeightTolerancePercent);
         Assert.Equal(7.5m, details.Product.EffectiveWeightTolerancePercent);
-        var page = (await _client.GetFromJsonAsync<PagedResponse<ProductResponse>>(AdminRoute))!;
+        var page = (await _client.GetFromJsonAsync<PagedResponse<ProductResponse>>(ManageRoute))!;
         Assert.Equal(7.5m, Assert.Single(page.Items).EffectiveWeightTolerancePercent);
 
         // صفر نسبة مقصودة، وليست طلبًا للرجوع إلى الإعداد العام.
-        var zero = await _client.PutAsJsonAsync($"{AdminRoute}/{product.Id}", request with { WeightTolerancePercent = 0m });
+        var zero = await _client.PutAsJsonAsync($"{Route}/{product.Id}", request with { WeightTolerancePercent = 0m });
         Assert.Equal(0m, (await zero.Content.ReadFromJsonAsync<ProductResponse>())!.EffectiveWeightTolerancePercent);
-        var reset = await _client.PutAsJsonAsync($"{AdminRoute}/{product.Id}", request);
+        var reset = await _client.PutAsJsonAsync($"{Route}/{product.Id}", request);
         var fallback = (await reset.Content.ReadFromJsonAsync<ProductResponse>())!;
         Assert.Null(fallback.WeightTolerancePercent);
         Assert.Equal(3m, fallback.EffectiveWeightTolerancePercent);
@@ -83,7 +82,7 @@ public sealed class ProductsEndpointsTests : IAsyncLifetime
         {
             WeightTolerancePercent = (decimal)percent
         };
-        Assert.Equal(HttpStatusCode.BadRequest, (await _client.PostAsJsonAsync(AdminRoute, request)).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await _client.PostAsJsonAsync(Route, request)).StatusCode);
         await _factory.InDatabaseAsync(async context => Assert.Empty(await context.Products.ToListAsync()));
     }
 
@@ -98,7 +97,7 @@ public sealed class ProductsEndpointsTests : IAsyncLifetime
             await context.SaveChangesAsync();
         });
 
-        var create = await _client.PostAsJsonAsync(AdminRoute,
+        var create = await _client.PostAsJsonAsync(Route,
             new ProductRequest(category.Id, "  شيبسي  ", "  Chips  ", "  https://example.com/chips.jpg  "));
         Assert.Equal(HttpStatusCode.Created, create.StatusCode);
         var created = (await create.Content.ReadFromJsonAsync<ProductResponse>())!;
@@ -110,15 +109,15 @@ public sealed class ProductsEndpointsTests : IAsyncLifetime
         Assert.True(created.IsActive);
         Assert.Equal(0, created.VariantCount);
         Assert.True(created.UpdatedAt > DateTime.UtcNow.AddMinutes(-1));
-        Assert.Equal($"{AdminRoute}/{created.Id}", create.Headers.Location!.AbsolutePath);
+        Assert.Equal($"{Route}/{created.Id}/manage", create.Headers.Location!.AbsolutePath);
 
         var details = (await _client.GetFromJsonAsync<ProductDetailResponse>(create.Headers.Location))!;
         Assert.Equal(created, details.Product);
         Assert.Empty(details.Options);
         // Products are created before their variants; the customer sees them once an active variant exists.
-        Assert.Equal(HttpStatusCode.NotFound, (await _client.GetAsync($"{PublicRoute}/{created.Id}")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await _client.GetAsync($"{Route}/{created.Id}")).StatusCode);
 
-        var update = await _client.PutAsJsonAsync($"{AdminRoute}/{created.Id}",
+        var update = await _client.PutAsJsonAsync($"{Route}/{created.Id}",
             new ProductRequest(other.Id, "مياه", "Water", "  ", false));
         Assert.Equal(HttpStatusCode.OK, update.StatusCode);
         var updated = (await update.Content.ReadFromJsonAsync<ProductResponse>())!;
@@ -128,35 +127,35 @@ public sealed class ProductsEndpointsTests : IAsyncLifetime
         Assert.Null(updated.ImageUrl);
         Assert.False(updated.IsActive);
         Assert.True(updated.UpdatedAt > created.UpdatedAt);
-        Assert.Equal(updated, (await _client.GetFromJsonAsync<ProductDetailResponse>($"{AdminRoute}/{created.Id}"))!.Product);
+        Assert.Equal(updated, (await _client.GetFromJsonAsync<ProductDetailResponse>($"{Route}/{created.Id}/manage"))!.Product);
     }
 
     [Fact]
     public async Task AdminListingSupportsNamesBarcodeFiltersSortingAndPages()
     {
         var seed = await SeedCatalogAsync();
-        var page = (await _client.GetFromJsonAsync<PagedResponse<ProductResponse>>($"{AdminRoute}?page=2&pageSize=1"))!;
+        var page = (await _client.GetFromJsonAsync<PagedResponse<ProductResponse>>($"{ManageRoute}?page=2&pageSize=1"))!;
         Assert.Equal(5, page.TotalCount);
         Assert.Equal(seed.Visible.Id, Assert.Single(page.Items).Id);
         Assert.Equal(3, page.Items[0].VariantCount);
         Assert.Equal(2, page.Items[0].ActiveVariantCount);
 
         var filtered = (await _client.GetFromJsonAsync<PagedResponse<ProductResponse>>(
-            $"{AdminRoute}?categoryId={seed.Category.Id}&isActive=true"))!;
+            $"{ManageRoute}?categoryId={seed.Category.Id}&isActive=true"))!;
         Assert.Equal(seed.Visible.Id, Assert.Single(filtered.Items).Id);
-        var inactive = (await _client.GetFromJsonAsync<PagedResponse<ProductResponse>>($"{AdminRoute}?isActive=false"))!;
+        var inactive = (await _client.GetFromJsonAsync<PagedResponse<ProductResponse>>($"{ManageRoute}?isActive=false"))!;
         Assert.Equal(seed.Inactive.Id, Assert.Single(inactive.Items).Id);
         foreach (var search in new[] { " cHiP ", "شيبسي", "hidden-barcode" })
         {
             var matches = (await _client.GetFromJsonAsync<PagedResponse<ProductResponse>>(
-                $"{AdminRoute}?search={Uri.EscapeDataString(search)}"))!;
+                $"{ManageRoute}?search={Uri.EscapeDataString(search)}"))!;
             Assert.Equal(seed.Visible.Id, Assert.Single(matches.Items).Id);
         }
         var descending = (await _client.GetFromJsonAsync<PagedResponse<ProductResponse>>(
-            $"{AdminRoute}?sortBy=nameEn&sortDescending=true"))!;
+            $"{ManageRoute}?sortBy=nameEn&sortDescending=true"))!;
         Assert.Equal(seed.OtherVisible.Id, descending.Items[0].Id);
-        Assert.Equal(HttpStatusCode.OK, (await _client.GetAsync($"{AdminRoute}?sortBy=updatedAt")).StatusCode);
-        var beyond = (await _client.GetFromJsonAsync<PagedResponse<ProductResponse>>($"{AdminRoute}?page=20&pageSize=1"))!;
+        Assert.Equal(HttpStatusCode.OK, (await _client.GetAsync($"{ManageRoute}?sortBy=updatedAt")).StatusCode);
+        var beyond = (await _client.GetFromJsonAsync<PagedResponse<ProductResponse>>($"{ManageRoute}?page=20&pageSize=1"))!;
         Assert.Empty(beyond.Items);
         Assert.Equal(5, beyond.TotalCount);
     }
@@ -170,23 +169,23 @@ public sealed class ProductsEndpointsTests : IAsyncLifetime
     {
         var seed = await SeedCatalogAsync();
         UseRole(role);
-        var page = (await _client.GetFromJsonAsync<PagedResponse<ProductSummaryResponse>>(PublicRoute))!;
+        var page = (await _client.GetFromJsonAsync<PagedResponse<ProductSummaryResponse>>(Route))!;
         Assert.Equal(2, page.TotalCount);
         Assert.Equal(new[] { seed.Visible.Id, seed.OtherVisible.Id }, page.Items.Select(product => product.Id));
         var item = page.Items[0];
         Assert.Equal(1000, item.MinPriceMinor);
         Assert.Equal(2000, item.MaxPriceMinor);
 
-        var detail = (await _client.GetFromJsonAsync<ProductPublicDetailResponse>($"{PublicRoute}/{seed.Visible.Id}"))!;
+        var detail = (await _client.GetFromJsonAsync<ProductPublicDetailResponse>($"{Route}/{seed.Visible.Id}"))!;
         Assert.Equal(2, Assert.Single(detail.Options).Values.Count);
         foreach (var hidden in new[] { seed.Inactive, seed.Empty, seed.NoActiveVariants })
-            Assert.Equal(HttpStatusCode.NotFound, (await _client.GetAsync($"{PublicRoute}/{hidden.Id}")).StatusCode);
+            Assert.Equal(HttpStatusCode.NotFound, (await _client.GetAsync($"{Route}/{hidden.Id}")).StatusCode);
 
         var hiddenBarcode = (await _client.GetFromJsonAsync<PagedResponse<ProductSummaryResponse>>(
-            $"{PublicRoute}?search=hidden-barcode"))!;
+            $"{Route}?search=hidden-barcode"))!;
         Assert.Empty(hiddenBarcode.Items);
         var filtered = (await _client.GetFromJsonAsync<PagedResponse<ProductSummaryResponse>>(
-            $"{PublicRoute}?categoryId={seed.Category.Id}&search={Uri.EscapeDataString("شيبسي")}"))!;
+            $"{Route}?categoryId={seed.Category.Id}&search={Uri.EscapeDataString("شيبسي")}"))!;
         Assert.Equal(seed.Visible.Id, Assert.Single(filtered.Items).Id);
     }
 
@@ -195,14 +194,14 @@ public sealed class ProductsEndpointsTests : IAsyncLifetime
     {
         var seed = await SeedCatalogAsync();
         UseRole("staff");
-        var page = (await _client.GetFromJsonAsync<PagedResponse<ProductResponse>>(StaffRoute))!;
+        var page = (await _client.GetFromJsonAsync<PagedResponse<ProductResponse>>(ManageRoute))!;
         Assert.Equal(5, page.TotalCount);
-        var details = (await _client.GetFromJsonAsync<ProductDetailResponse>($"{StaffRoute}/{seed.Visible.Id}"))!;
+        var details = (await _client.GetFromJsonAsync<ProductDetailResponse>($"{Route}/{seed.Visible.Id}/manage"))!;
         Assert.Equal(2, details.Options.Count);
         Assert.Equal(3, details.Options.Single(option => option.NameEn == "Size").Values.Count);
         var summary = (await _client.GetFromJsonAsync<ProductDashboardResponse>(DashboardRoute))!;
         Assert.Equal(new ProductDashboardResponse(5, 4, 1, 2, 2), summary);
-        var forbidden = await _client.PatchAsJsonAsync($"{AdminRoute}/{seed.Visible.Id}/status", new ProductStatusRequest(false));
+        var forbidden = await _client.PatchAsJsonAsync($"{Route}/{seed.Visible.Id}/status", new ProductStatusRequest(false));
         Assert.Equal(HttpStatusCode.Forbidden, forbidden.StatusCode);
         await _factory.InDatabaseAsync(async context => Assert.True((await context.Products.FindAsync(seed.Visible.Id))!.IsActive));
     }
@@ -215,23 +214,26 @@ public sealed class ProductsEndpointsTests : IAsyncLifetime
     {
         var seed = await SeedCatalogAsync();
         UseRole(role);
-        var route = role is null ? PublicRoute : $"/api/v1/{role}/products";
-        var page = await _client.GetFromJsonAsync<JsonElement>(route);
+        var listRoute = role is null ? Route : ManageRoute;
+        var page = await _client.GetFromJsonAsync<JsonElement>(listRoute);
         foreach (var item in page.GetProperty("items").EnumerateArray())
         {
             Assert.False(item.TryGetProperty("variants", out _));
-            var detail = await _client.GetFromJsonAsync<JsonElement>($"{route}/{item.GetProperty("id").GetGuid()}");
+            var detailPath = role is null
+                ? $"{Route}/{item.GetProperty("id").GetGuid()}"
+                : $"{Route}/{item.GetProperty("id").GetGuid()}/manage";
+            var detail = await _client.GetFromJsonAsync<JsonElement>(detailPath);
             Assert.False(detail.TryGetProperty("variants", out _));
             Assert.False(detail.GetProperty("product").TryGetProperty("variants", out _));
             Assert.Equal(detail.GetProperty("options").GetRawText(), item.GetProperty("options").GetRawText());
         }
-        var paged = await _client.GetFromJsonAsync<JsonElement>($"{route}?categoryId={seed.Category.Id}&search=Chips&pageSize=1");
+        var paged = await _client.GetFromJsonAsync<JsonElement>($"{listRoute}?categoryId={seed.Category.Id}&search=Chips&pageSize=1");
         var product = Assert.Single(paged.GetProperty("items").EnumerateArray());
         Assert.Equal(seed.Visible.Id, product.GetProperty("id").GetGuid());
         var options = product.GetProperty("options").Deserialize<ProductOptionResponse[]>(JsonSerializerOptions.Web)!;
         Assert.Equal(role is null ? 1 : 2, options.Length);
         Assert.Equal(role is null ? 2 : 3, options.Single(option => option.NameEn == "Size").Values.Count);
-        var secondPage = await _client.GetFromJsonAsync<JsonElement>($"{route}?page=2&pageSize=1");
+        var secondPage = await _client.GetFromJsonAsync<JsonElement>($"{listRoute}?page=2&pageSize=1");
         Assert.Equal(page.GetProperty("items")[1].GetRawText(),
             Assert.Single(secondPage.GetProperty("items").EnumerateArray()).GetRawText());
     }
@@ -256,10 +258,10 @@ public sealed class ProductsEndpointsTests : IAsyncLifetime
             await context.SaveChangesAsync();
         });
 
-        var disabled = await _client.PatchAsJsonAsync($"{AdminRoute}/{seed.Visible.Id}/status", new ProductStatusRequest(false));
+        var disabled = await _client.PatchAsJsonAsync($"{Route}/{seed.Visible.Id}/status", new ProductStatusRequest(false));
         Assert.Equal(HttpStatusCode.OK, disabled.StatusCode);
         Assert.False((await disabled.Content.ReadFromJsonAsync<ProductResponse>())!.IsActive);
-        Assert.Equal(HttpStatusCode.NotFound, (await _client.GetAsync($"{PublicRoute}/{seed.Visible.Id}")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await _client.GetAsync($"{Route}/{seed.Visible.Id}")).StatusCode);
         await _factory.InDatabaseAsync(async context =>
         {
             Assert.Equal(3, await context.ProductVariants.CountAsync(variant => variant.ProductId == seed.Visible.Id));
@@ -268,10 +270,10 @@ public sealed class ProductsEndpointsTests : IAsyncLifetime
             Assert.Equal(variantId, invoiceItem.VariantId);
             Assert.Equal(650, invoiceItem.UnitPriceMinor);
         });
-        var enabled = await _client.PatchAsJsonAsync($"{AdminRoute}/{seed.Visible.Id}/status", new ProductStatusRequest(true));
+        var enabled = await _client.PatchAsJsonAsync($"{Route}/{seed.Visible.Id}/status", new ProductStatusRequest(true));
         Assert.Equal(HttpStatusCode.OK, enabled.StatusCode);
-        Assert.Equal(HttpStatusCode.OK, (await _client.GetAsync($"{PublicRoute}/{seed.Visible.Id}")).StatusCode);
-        Assert.Equal(HttpStatusCode.MethodNotAllowed, (await _client.DeleteAsync($"{AdminRoute}/{seed.Visible.Id}")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await _client.GetAsync($"{Route}/{seed.Visible.Id}")).StatusCode);
+        Assert.Equal(HttpStatusCode.MethodNotAllowed, (await _client.DeleteAsync($"{Route}/{seed.Visible.Id}")).StatusCode);
     }
 
     public static TheoryData<string?, string?, string?> InvalidFields => new()
@@ -288,8 +290,8 @@ public sealed class ProductsEndpointsTests : IAsyncLifetime
     {
         var seed = await SeedCatalogAsync();
         var request = new ProductRequest(seed.Category.Id, nameAr, nameEn, imageUrl);
-        Assert.Equal(HttpStatusCode.BadRequest, (await _client.PostAsJsonAsync(AdminRoute, request)).StatusCode);
-        Assert.Equal(HttpStatusCode.BadRequest, (await _client.PutAsJsonAsync($"{AdminRoute}/{seed.Visible.Id}", request)).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await _client.PostAsJsonAsync(Route, request)).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await _client.PutAsJsonAsync($"{Route}/{seed.Visible.Id}", request)).StatusCode);
         await _factory.InDatabaseAsync(async context =>
         {
             Assert.Equal(5, await context.Products.CountAsync());
@@ -304,8 +306,8 @@ public sealed class ProductsEndpointsTests : IAsyncLifetime
     {
         var seed = await SeedCatalogAsync();
         var request = new ProductRequest(useEmptyId ? Guid.Empty : Guid.NewGuid(), "شيبسي", "Chips", null);
-        Assert.Equal(HttpStatusCode.BadRequest, (await _client.PostAsJsonAsync(AdminRoute, request)).StatusCode);
-        Assert.Equal(HttpStatusCode.BadRequest, (await _client.PutAsJsonAsync($"{AdminRoute}/{seed.Visible.Id}", request)).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await _client.PostAsJsonAsync(Route, request)).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await _client.PutAsJsonAsync($"{Route}/{seed.Visible.Id}", request)).StatusCode);
     }
 
     [Fact]
@@ -318,7 +320,7 @@ public sealed class ProductsEndpointsTests : IAsyncLifetime
             await context.SaveChangesAsync();
         });
         _factory.SimulateProductCategoryRace = true;
-        var response = await _client.PostAsJsonAsync(AdminRoute, new ProductRequest(category.Id, "شيبسي", "Chips", null));
+        var response = await _client.PostAsJsonAsync(Route, new ProductRequest(category.Id, "شيبسي", "Chips", null));
         Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
         await _factory.InDatabaseAsync(async context => Assert.Equal(0, await context.Products.CountAsync()));
     }
@@ -334,7 +336,7 @@ public sealed class ProductsEndpointsTests : IAsyncLifetime
     [InlineData("sortBy=")]
     public async Task InvalidQueriesAreRejectedOnAllReadRoutes(string query)
     {
-        foreach (var route in new[] { AdminRoute, StaffRoute, PublicRoute })
+        foreach (var route in new[] { ManageRoute, Route })
             Assert.Equal(HttpStatusCode.BadRequest, (await _client.GetAsync($"{route}?{query}")).StatusCode);
     }
 
@@ -348,12 +350,12 @@ public sealed class ProductsEndpointsTests : IAsyncLifetime
             await context.SaveChangesAsync();
         });
         var id = Guid.NewGuid();
-        foreach (var route in new[] { AdminRoute, StaffRoute, PublicRoute })
-            Assert.Equal(HttpStatusCode.NotFound, (await _client.GetAsync($"{route}/{id}")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await _client.GetAsync($"{Route}/{id}/manage")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await _client.GetAsync($"{Route}/{id}")).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound,
-            (await _client.PutAsJsonAsync($"{AdminRoute}/{id}", new ProductRequest(category.Id, "شيبسي", "Chips", null))).StatusCode);
+            (await _client.PutAsJsonAsync($"{Route}/{id}", new ProductRequest(category.Id, "شيبسي", "Chips", null))).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound,
-            (await _client.PatchAsJsonAsync($"{AdminRoute}/{id}/status", new ProductStatusRequest(false))).StatusCode);
+            (await _client.PatchAsJsonAsync($"{Route}/{id}/status", new ProductStatusRequest(false))).StatusCode);
     }
 
     [Fact]
@@ -361,7 +363,7 @@ public sealed class ProductsEndpointsTests : IAsyncLifetime
     {
         var seed = await SeedCatalogAsync();
         Assert.Equal(HttpStatusCode.BadRequest,
-            (await _client.PatchAsJsonAsync($"{AdminRoute}/{seed.Visible.Id}/status", new ProductStatusRequest(null))).StatusCode);
+            (await _client.PatchAsJsonAsync($"{Route}/{seed.Visible.Id}/status", new ProductStatusRequest(null))).StatusCode);
         await _factory.InDatabaseAsync(async context =>
         {
             context.VariantOptionValues.RemoveRange(context.VariantOptionValues);
@@ -373,7 +375,7 @@ public sealed class ProductsEndpointsTests : IAsyncLifetime
         });
         Assert.Equal(new ProductDashboardResponse(0, 0, 0, 0, 0),
             await _client.GetFromJsonAsync<ProductDashboardResponse>(DashboardRoute));
-        Assert.Empty((await _client.GetFromJsonAsync<PagedResponse<ProductSummaryResponse>>(PublicRoute))!.Items);
+        Assert.Empty((await _client.GetFromJsonAsync<PagedResponse<ProductSummaryResponse>>(Route))!.Items);
     }
 
     [Theory]
@@ -385,12 +387,10 @@ public sealed class ProductsEndpointsTests : IAsyncLifetime
     {
         UseRole(role);
         var id = Guid.NewGuid();
-        Assert.Equal(expected, (await _client.GetAsync(AdminRoute)).StatusCode);
-        Assert.Equal(expected, (await _client.GetAsync($"{AdminRoute}/{id}")).StatusCode);
         var request = new ProductRequest(Guid.NewGuid(), "شيبسي", "Chips", null);
-        Assert.Equal(expected, (await _client.PostAsJsonAsync(AdminRoute, request)).StatusCode);
-        Assert.Equal(expected, (await _client.PutAsJsonAsync($"{AdminRoute}/{id}", request)).StatusCode);
-        Assert.Equal(expected, (await _client.PatchAsJsonAsync($"{AdminRoute}/{id}/status", new ProductStatusRequest(false))).StatusCode);
+        Assert.Equal(expected, (await _client.PostAsJsonAsync(Route, request)).StatusCode);
+        Assert.Equal(expected, (await _client.PutAsJsonAsync($"{Route}/{id}", request)).StatusCode);
+        Assert.Equal(expected, (await _client.PatchAsJsonAsync($"{Route}/{id}/status", new ProductStatusRequest(false))).StatusCode);
         await _factory.InDatabaseAsync(async context => Assert.Equal(0, await context.Products.CountAsync()));
     }
 
@@ -403,8 +403,8 @@ public sealed class ProductsEndpointsTests : IAsyncLifetime
     {
         var seed = await SeedCatalogAsync();
         UseRole(role);
-        Assert.Equal(expected, (await _client.GetAsync(StaffRoute)).StatusCode);
-        Assert.Equal(expected, (await _client.GetAsync($"{StaffRoute}/{seed.Inactive.Id}")).StatusCode);
+        Assert.Equal(expected, (await _client.GetAsync(ManageRoute)).StatusCode);
+        Assert.Equal(expected, (await _client.GetAsync($"{Route}/{seed.Inactive.Id}/manage")).StatusCode);
         Assert.Equal(expected, (await _client.GetAsync(DashboardRoute)).StatusCode);
     }
 
@@ -416,15 +416,18 @@ public sealed class ProductsEndpointsTests : IAsyncLifetime
     public async Task PublicAndStaffRoutesCannotBeUsedToModifyProducts(string method)
     {
         var seed = await SeedCatalogAsync();
-        foreach (var route in new[] { PublicRoute, StaffRoute })
+        foreach (var role in new[] { (string?)null, "staff" })
         {
-            UseRole(route == StaffRoute ? "staff" : null);
-            var path = method == "POST" ? route : $"{route}/{seed.Visible.Id}";
+            UseRole(role);
+            var path = method == "POST" ? Route : $"{Route}/{seed.Visible.Id}";
             if (method == "PATCH") path += "/status";
             using var request = new HttpRequestMessage(new HttpMethod(method), path);
             request.Content = JsonContent.Create(new ProductRequest(seed.Category.Id, "تغيير", "Changed", null, false));
             var response = await _client.SendAsync(request);
-            Assert.Equal(method == "PATCH" ? HttpStatusCode.NotFound : HttpStatusCode.MethodNotAllowed, response.StatusCode);
+            var expected = method == "DELETE"
+                ? HttpStatusCode.MethodNotAllowed
+                : role is null ? HttpStatusCode.Unauthorized : HttpStatusCode.Forbidden;
+            Assert.Equal(expected, response.StatusCode);
         }
         await _factory.InDatabaseAsync(async context => Assert.Equal("Chips", (await context.Products.FindAsync(seed.Visible.Id))!.NameEn));
     }

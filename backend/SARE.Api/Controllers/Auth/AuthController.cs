@@ -8,7 +8,7 @@ using SARE.Application.DTOs.Auth;
 namespace SARE.Api.Controllers.Auth;
 
 [ApiController]
-[Route("api/auth")]
+[Route("api/v1/auth")]
 public sealed class AuthController(
     IAuthService authService,
     ICurrentUserService currentUserService,

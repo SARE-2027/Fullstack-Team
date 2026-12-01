@@ -6,13 +6,13 @@ HTTP individual-session routes require a device token or permitted Admin/Staff J
 
 ## Load the initial state
 
-`GET /api/v1/admin/sessions` requires an **Admin** JWT. It returns an array of all sessions
+`GET /api/v1/sessions` requires an **Admin** JWT. It returns an array of all sessions
 across all carts, including closed and abandoned sessions, newest first. This is
 an unpaged endpoint for loading the current session collection in one request.
 Session metadata, user names, and active invoice items are read together in one
 database query; there is no query per session or per item.
 
-`GET /api/v1/admin/sessions/{sessionId}` and `GET /api/v1/admin/carts/{cartId}/session` both require an **Admin** JWT and return
+`GET /api/v1/sessions/{sessionId}` and `GET /api/v1/carts/{cartId}/session` both require an **Admin** JWT and return
 the same `CartSummaryResponse` for an individual session. Both HTTP start routes
 and the hub start/close/join methods also use that session contract. Movement
 acknowledgements keep their operation-result envelope, with the same full DTO
@@ -115,10 +115,10 @@ update. Group names for this routing are internal; clients use the hub methods.
 
 | Successful operation | Session update |
 | --- | --- |
-| `POST /api/v1/admin/sessions` | Newly opened session with empty items. |
-| `POST /api/v1/admin/sessions/{sessionId}/movements` | Entire session after saving movement decisions. |
-| `POST /api/v1/admin/sessions/{sessionId}/close` | Entire closed or abandoned session. |
-| `POST /api/v1/admin/sessions/{sessionId}/checkout` | Same closed-session update through the existing close flow. |
+| `POST /api/v1/sessions` | Newly opened session with empty items. |
+| `POST /api/v1/sessions/{sessionId}/movements` | Entire session after saving movement decisions. |
+| `POST /api/v1/sessions/{sessionId}/close` | Entire closed or abandoned session. |
+| `POST /api/v1/sessions/{sessionId}/checkout` | Same closed-session update through the existing close flow. |
 | Hub `StartSession` | Newly opened session. |
 | Hub `ReportCartMovement` | Entire session after every saved report, including pending evidence. Independent recognized items and the pending mass decision save atomically. |
 | Hub `RemoveSessionItem`, `CancelItemRemoval` | Entire session after a change to removal intent. |

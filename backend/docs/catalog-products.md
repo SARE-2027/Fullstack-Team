@@ -8,13 +8,11 @@ This feature adds product management, customer browsing, staff inspection, and p
 | --- | --- | --- | --- |
 | GET | `/api/v1/products` | Everyone, including guests | Search, category filter, sorting, and pagination over available products. |
 | GET | `/api/v1/products/{productId}` | Everyone, including guests | Product details and options/values available through active variants. |
-| GET | `/api/v1/staff/products` | Staff and admin | All products, including inactive products; search, filters, sorting, and pagination. |
-| GET | `/api/v1/staff/products/{productId}` | Staff and admin | Product details and all options/values. |
-| GET | `/api/v1/admin/products` | Admin | Full product listing with filters and variant counts. |
-| GET | `/api/v1/admin/products/{productId}` | Admin | Full product details. |
-| POST | `/api/v1/admin/products` | Admin | Create a product, returning `201` and its detail URL in `Location`. |
-| PUT | `/api/v1/admin/products/{productId}` | Admin | Replace the product's basic fields. |
-| PATCH | `/api/v1/admin/products/{productId}/status` | Admin | Activate or deactivate a product. |
+| GET | `/api/v1/products/manage` | Staff and admin | All products, including inactive products; search, filters, sorting, variant counts, and pagination. |
+| GET | `/api/v1/products/{productId}/manage` | Staff and admin | Full product details and all options/values. |
+| POST | `/api/v1/products` | Admin | Create a product, returning `201` and its managed detail URL in `Location`. |
+| PUT | `/api/v1/products/{productId}` | Admin | Replace the product's basic fields. |
+| PATCH | `/api/v1/products/{productId}/status` | Admin | Activate or deactivate a product. |
 | GET | `/api/v1/dashboard/products/summary` | Staff and admin | Product statistics for dashboards. |
 
 Policies are defined in `AuthorizationPolicies`: `CatalogRead` permits staff/admin operational reads; `CatalogManage` permits admin management. New roles must be explicitly granted access in the policies. Customers can use the public product routes. Unauthenticated access to protected routes returns `401`; authenticated users without the required permission receive `403`.

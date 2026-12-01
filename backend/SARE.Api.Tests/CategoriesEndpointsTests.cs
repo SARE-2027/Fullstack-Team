@@ -12,7 +12,8 @@ namespace SARE.Api.Tests;
 
 public sealed class CategoriesEndpointsTests : IAsyncLifetime
 {
-    private const string Route = "/api/v1/admin/categories";
+    private const string Route = "/api/v1/categories";
+    private const string ManageRoute = "/api/v1/categories/manage";
     private const string PublicRoute = "/api/v1/categories";
     private readonly CatalogApiFactory _factory = new();
     private HttpClient _client = null!;
@@ -40,7 +41,7 @@ public sealed class CategoriesEndpointsTests : IAsyncLifetime
         Assert.Equal("مشروبات", created.NameAr);
         Assert.Equal("Drinks", created.NameEn);
         Assert.Equal(0, created.ProductCount);
-        Assert.Equal($"{Route}/{created.Id}", create.Headers.Location!.AbsolutePath);
+        Assert.Equal($"{Route}/{created.Id}/manage", create.Headers.Location!.AbsolutePath);
 
         var read = (await _client.GetFromJsonAsync<CategoryResponse>(create.Headers.Location))!;
         Assert.Equal(created, read);
@@ -49,10 +50,10 @@ public sealed class CategoriesEndpointsTests : IAsyncLifetime
         var updated = (await update.Content.ReadFromJsonAsync<CategoryResponse>())!;
         Assert.Equal(created.Id, updated.Id);
         Assert.Equal("Snacks", updated.NameEn);
-        Assert.Equal(updated, await _client.GetFromJsonAsync<CategoryResponse>($"{Route}/{created.Id}"));
+        Assert.Equal(updated, await _client.GetFromJsonAsync<CategoryResponse>($"{Route}/{created.Id}/manage"));
 
         Assert.Equal(HttpStatusCode.NoContent, (await _client.DeleteAsync($"{Route}/{created.Id}")).StatusCode);
-        Assert.Equal(HttpStatusCode.NotFound, (await _client.GetAsync($"{Route}/{created.Id}")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await _client.GetAsync($"{Route}/{created.Id}/manage")).StatusCode);
     }
 
     [Fact]
@@ -68,7 +69,7 @@ public sealed class CategoriesEndpointsTests : IAsyncLifetime
             await context.SaveChangesAsync();
         });
 
-        var page = (await _client.GetFromJsonAsync<PagedResponse<CategoryResponse>>($"{Route}?page=2&pageSize=1"))!;
+        var page = (await _client.GetFromJsonAsync<PagedResponse<CategoryResponse>>($"{ManageRoute}?page=2&pageSize=1"))!;
         Assert.Equal(3, page.TotalCount);
         Assert.Equal(2, page.Page);
         Assert.Equal(1, page.PageSize);
@@ -76,15 +77,15 @@ public sealed class CategoriesEndpointsTests : IAsyncLifetime
         Assert.Equal(drinks.Id, item.Id);
         Assert.Equal(2, item.ProductCount);
 
-        var english = (await _client.GetFromJsonAsync<PagedResponse<CategoryResponse>>($"{Route}?search=%20sNaCk%20"))!;
+        var english = (await _client.GetFromJsonAsync<PagedResponse<CategoryResponse>>($"{ManageRoute}?search=%20sNaCk%20"))!;
         Assert.Equal(snacks.Id, Assert.Single(english.Items).Id);
         Assert.Equal(1, english.TotalCount);
-        var arabic = (await _client.GetFromJsonAsync<PagedResponse<CategoryResponse>>($"{Route}?search={Uri.EscapeDataString("ألبان")}"))!;
+        var arabic = (await _client.GetFromJsonAsync<PagedResponse<CategoryResponse>>($"{ManageRoute}?search={Uri.EscapeDataString("ألبان")}"))!;
         Assert.Equal(dairy.Id, Assert.Single(arabic.Items).Id);
-        var details = (await _client.GetFromJsonAsync<CategoryResponse>($"{Route}/{drinks.Id}"))!;
+        var details = (await _client.GetFromJsonAsync<CategoryResponse>($"{Route}/{drinks.Id}/manage"))!;
         Assert.Equal(2, details.ProductCount);
 
-        var beyondLastPage = (await _client.GetFromJsonAsync<PagedResponse<CategoryResponse>>($"{Route}?page=5&pageSize=1"))!;
+        var beyondLastPage = (await _client.GetFromJsonAsync<PagedResponse<CategoryResponse>>($"{ManageRoute}?page=5&pageSize=1"))!;
         Assert.Empty(beyondLastPage.Items);
         Assert.Equal(3, beyondLastPage.TotalCount);
     }
@@ -97,14 +98,14 @@ public sealed class CategoriesEndpointsTests : IAsyncLifetime
             context.Categories.AddRange(Category("خصومات", "100% deals"), Category("ألبان", "Dairy"));
             await context.SaveChangesAsync();
         });
-        var page = (await _client.GetFromJsonAsync<PagedResponse<CategoryResponse>>($"{Route}?search=%25"))!;
+        var page = (await _client.GetFromJsonAsync<PagedResponse<CategoryResponse>>($"{ManageRoute}?search=%25"))!;
         Assert.Equal("100% deals", Assert.Single(page.Items).NameEn);
     }
 
     [Fact]
     public async Task EmptyCatalogReturnsAnEmptyPage()
     {
-        var page = (await _client.GetFromJsonAsync<PagedResponse<CategoryResponse>>(Route))!;
+        var page = (await _client.GetFromJsonAsync<PagedResponse<CategoryResponse>>(ManageRoute))!;
         Assert.Empty(page.Items);
         Assert.Equal(0, page.TotalCount);
         Assert.Equal(1, page.Page);
@@ -145,7 +146,7 @@ public sealed class CategoriesEndpointsTests : IAsyncLifetime
         _factory.SimulateDeleteRace = true;
         var response = await _client.DeleteAsync($"{Route}/{category.Id}");
         Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
-        Assert.Equal(HttpStatusCode.OK, (await _client.GetAsync($"{Route}/{category.Id}")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await _client.GetAsync($"{Route}/{category.Id}/manage")).StatusCode);
     }
 
     public static TheoryData<string?, string?> InvalidNames => new()
@@ -188,7 +189,7 @@ public sealed class CategoriesEndpointsTests : IAsyncLifetime
     [InlineData("page=abc")]
     public async Task InvalidPaginationReturnsBadRequest(string query)
     {
-        Assert.Equal(HttpStatusCode.BadRequest, (await _client.GetAsync($"{Route}?{query}")).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await _client.GetAsync($"{ManageRoute}?{query}")).StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest, (await _client.GetAsync($"{PublicRoute}?{query}")).StatusCode);
     }
 
@@ -196,7 +197,7 @@ public sealed class CategoriesEndpointsTests : IAsyncLifetime
     public async Task OversizedSearchReturnsBadRequest()
     {
         Assert.Equal(HttpStatusCode.BadRequest,
-            (await _client.GetAsync($"{Route}?search={new string('a', 101)}")).StatusCode);
+            (await _client.GetAsync($"{ManageRoute}?search={new string('a', 101)}")).StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest,
             (await _client.GetAsync($"{PublicRoute}?search={new string('a', 101)}")).StatusCode);
     }
@@ -207,7 +208,8 @@ public sealed class CategoriesEndpointsTests : IAsyncLifetime
     [InlineData("DELETE")]
     public async Task MissingCategoryReturnsNotFound(string method)
     {
-        using var request = new HttpRequestMessage(new HttpMethod(method), $"{Route}/{Guid.NewGuid()}");
+        var path = method == "GET" ? $"{Route}/{Guid.NewGuid()}/manage" : $"{Route}/{Guid.NewGuid()}";
+        using var request = new HttpRequestMessage(new HttpMethod(method), path);
         if (method == "PUT") request.Content = JsonContent.Create(new CategoryRequest("مشروبات", "Drinks"));
         var response = await _client.SendAsync(request);
         Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
@@ -222,7 +224,10 @@ public sealed class CategoriesEndpointsTests : IAsyncLifetime
     public async Task EveryAdminEndpointRequiresAuthentication(string method, bool hasId)
     {
         _client.DefaultRequestHeaders.Authorization = null;
-        using var request = new HttpRequestMessage(new HttpMethod(method), hasId ? $"{Route}/{Guid.NewGuid()}" : Route);
+        var path = method == "GET"
+            ? (hasId ? $"{Route}/{Guid.NewGuid()}/manage" : ManageRoute)
+            : (hasId ? $"{Route}/{Guid.NewGuid()}" : Route);
+        using var request = new HttpRequestMessage(new HttpMethod(method), path);
         if (method is "POST" or "PUT") request.Content = JsonContent.Create(new CategoryRequest("مشروبات", "Drinks"));
         var response = await _client.SendAsync(request);
         Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
@@ -235,7 +240,7 @@ public sealed class CategoriesEndpointsTests : IAsyncLifetime
     public async Task NonAdminUsersAreForbidden(string role)
     {
         _client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", _factory.CreateToken(role));
-        Assert.Equal(HttpStatusCode.Forbidden, (await _client.GetAsync(Route)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await _client.GetAsync(ManageRoute)).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden,
             (await _client.PostAsJsonAsync(Route, new CategoryRequest("مشروبات", "Drinks"))).StatusCode);
     }
@@ -247,7 +252,7 @@ public sealed class CategoriesEndpointsTests : IAsyncLifetime
     {
         _client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer",
             _factory.CreateToken(expired: expired, invalidSignature: invalidSignature));
-        Assert.Equal(HttpStatusCode.Unauthorized, (await _client.GetAsync(Route)).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await _client.GetAsync(ManageRoute)).StatusCode);
     }
 
     [Theory]
@@ -321,7 +326,7 @@ public sealed class CategoriesEndpointsTests : IAsyncLifetime
         using var request = new HttpRequestMessage(new HttpMethod(method),
             method == "POST" ? PublicRoute : $"{PublicRoute}/{Guid.NewGuid()}");
         if (method is "POST" or "PUT") request.Content = JsonContent.Create(new CategoryRequest("مشروبات", "Drinks"));
-        Assert.Equal(HttpStatusCode.MethodNotAllowed, (await _client.SendAsync(request)).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await _client.SendAsync(request)).StatusCode);
         await _factory.InDatabaseAsync(async context => Assert.Equal(0, await context.Categories.CountAsync()));
     }
 

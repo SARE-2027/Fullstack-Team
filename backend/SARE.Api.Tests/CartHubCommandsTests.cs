@@ -142,7 +142,7 @@ public sealed class CartHubCommandsTests : IAsyncLifetime
         await JoinAsync(cart);
         var session = await StartAsync(cart);
         await ReadAsync(updates);
-        var response = await _client.PostAsJsonAsync($"/api/v1/admin/sessions/{session.SessionId}/close",
+        var response = await _client.PostAsJsonAsync($"/api/v1/sessions/{session.SessionId}/close",
             new CloseSessionRequest(Reason: CloseReason.StaffClosed));
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.Equal("closed", (await ReadAsync(updates)).Status);
@@ -198,7 +198,7 @@ public sealed class CartHubCommandsTests : IAsyncLifetime
         await hub.StartAsync();
         await JoinAsync(hub);
         await JoinAsync(hub, OtherCartId);
-        var oldStart = await _client.PostAsJsonAsync("/api/v1/admin/sessions", new StartSessionRequest(CartId));
+        var oldStart = await _client.PostAsJsonAsync("/api/v1/sessions", new StartSessionRequest(CartId));
         Assert.Equal(HttpStatusCode.Created, oldStart.StatusCode);
         var current = await StartAsync(hub);
         Assert.Equal(OtherCartId, current.CartId);

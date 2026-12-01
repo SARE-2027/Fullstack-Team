@@ -504,14 +504,14 @@ public sealed class CartMovementProcessingTests : IAsyncLifetime
         var request = new CartAuditCommand(Guid.NewGuid(), Guid.NewGuid(), _sequence + 1, _boot, pending.Session.Version);
         await Assert.ThrowsAsync<HubException>(() => _cart.InvokeAsync<CartMovementResult>("ReconcileCartBasket", _sessionId, request));
         using var admin = _factory.CreateClient();
-        var route = $"/api/v1/admin/sessions/{_sessionId}/audit/start";
+        var route = $"/api/v1/sessions/{_sessionId}/audit/start";
         Assert.Equal(HttpStatusCode.Unauthorized, (await admin.PostAsJsonAsync(route, request)).StatusCode);
         admin.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", _factory.CreateToken("staff"));
         Assert.Equal(HttpStatusCode.Forbidden, (await admin.PostAsJsonAsync(route, request)).StatusCode);
         admin.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", _factory.CreateToken());
         Assert.Equal(HttpStatusCode.Conflict, (await admin.PostAsJsonAsync(route, request)).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await admin.PostAsJsonAsync(
-            $"/api/v1/admin/sessions/{_sessionId}/basket/reconcile", request)).StatusCode);
+            $"/api/v1/sessions/{_sessionId}/basket/reconcile", request)).StatusCode);
         Assert.Empty((await RecoverAsync()).Session.PendingMovements);
         Assert.Equal("closed", (await _cart.InvokeAsync<CartSummaryResponse>("CloseSession", _sessionId)).Status);
     }
@@ -574,14 +574,14 @@ public sealed class CartMovementProcessingTests : IAsyncLifetime
     public async Task HttpBoundaryRequiresAdminForSessionReadsAndMutations()
     {
         using var client = _factory.CreateClient();
-        Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync($"/api/v1/admin/sessions/{_sessionId}")).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync($"/api/v1/sessions/{_sessionId}")).StatusCode);
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", _factory.CreateToken("staff"));
-        Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync($"/api/v1/admin/sessions/{_sessionId}")).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync($"/api/v1/sessions/{_sessionId}")).StatusCode);
         var request = Request([Scan("A")]);
-        Assert.Equal(HttpStatusCode.Forbidden, (await client.PostAsJsonAsync($"/api/v1/admin/sessions/{_sessionId}/movements", request)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await client.PostAsJsonAsync($"/api/v1/sessions/{_sessionId}/movements", request)).StatusCode);
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", _factory.CreateToken("admin"));
-        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync($"/api/v1/admin/sessions/{_sessionId}")).StatusCode);
-        var response = await client.PostAsJsonAsync($"/api/v1/admin/sessions/{_sessionId}/movements", request);
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync($"/api/v1/sessions/{_sessionId}")).StatusCode);
+        var response = await client.PostAsJsonAsync($"/api/v1/sessions/{_sessionId}/movements", request);
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.Equal(100, (await response.Content.ReadFromJsonAsync<CartMovementResult>())!.Session.TotalMinor);
     }
@@ -622,7 +622,7 @@ public sealed class CartMovementProcessingTests : IAsyncLifetime
         }
         async Task<CartMovementResult> AdminAsync(string action, Guid? auditId = null)
         {
-            var response = await admin.PostAsJsonAsync($"/api/v1/admin/sessions/{_sessionId}/audit/{action}", await CommandAsync(auditId));
+            var response = await admin.PostAsJsonAsync($"/api/v1/sessions/{_sessionId}/audit/{action}", await CommandAsync(auditId));
             response.EnsureSuccessStatusCode();
             return (await response.Content.ReadFromJsonAsync<CartMovementResult>())!;
         }

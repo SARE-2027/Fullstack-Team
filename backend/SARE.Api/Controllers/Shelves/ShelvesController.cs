@@ -6,11 +6,11 @@ using SARE.Application.Common.DTOs;
 using SARE.Application.Common.Interfaces;
 using SARE.Application.DTOs.Shelves;
 
-namespace SARE.Api.Controllers;
+namespace SARE.Api.Controllers.Shelves;
 
 [ApiController]
-[Route("api/v1/admin/shelves")]
-public sealed class AdminShelvesController(IShelfService service) : ControllerBase
+[Route("api/v1/shelves")]
+public sealed class ShelvesController(IShelfService service) : ControllerBase
 {
     [HttpPost]
     [Authorize(Policy = AuthorizationPolicies.Admin)]
@@ -61,8 +61,8 @@ public sealed class AdminShelvesController(IShelfService service) : ControllerBa
         [FromQuery] int limit = 100, CancellationToken ct = default) =>
         Ok(await service.GetShelfMovementsAsync(shelfId, pendingOnly, overdueOnly, limit, ct));
 
-    // بديل HTTP للتليمتري بتوكن الهاردوير فقط (مثل PATCH /api/carts/{cartId}).
-    [HttpPatch("/api/shelves/{shelfId}/telemetry")]
+    // Hardware telemetry authenticated via X-Shelf-Token and protected by rate limiting.
+    [HttpPatch("{shelfId}/telemetry")]
     [AllowAnonymous]
     [EnableRateLimiting("ShelfHardwareTelemetry")]
     public async Task<ActionResult<ShelfTelemetryResponse>> UpdateTelemetry(

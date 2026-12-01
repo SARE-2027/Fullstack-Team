@@ -95,7 +95,7 @@ public sealed class CartFleetAndTelemetryTests : IAsyncLifetime
 
         // 1. Admin creates cart -> CartUpdated broadcasts to admins immediately
         AuthorizeAs(UserRoles.Admin);
-        var createResp = await _client.PostAsJsonAsync("/api/v1/admin/carts", new CreateCartRequest("2.0.0"));
+        var createResp = await _client.PostAsJsonAsync("/api/v1/carts", new CreateCartRequest("2.0.0"));
         Assert.Equal(HttpStatusCode.Created, createResp.StatusCode);
         var created = (await createResp.Content.ReadFromJsonAsync<CartRegistrationResponse>())!;
 
@@ -129,20 +129,20 @@ public sealed class CartFleetAndTelemetryTests : IAsyncLifetime
         var activeSessionEvent = await WaitForCartEventAsync(adminUpdates, x => x.CartId == created.CartId && x.HasActiveSession);
         Assert.Equal(session.SessionId, activeSessionEvent.ActiveSessionId);
 
-        // 4. GET /api/v1/admin/carts and GET /api/v1/admin/carts/{id} return complete live state
-        var fleet = (await _client.GetFromJsonAsync<List<CartFleetItemResponse>>("/api/v1/admin/carts"))!;
+        // 4. GET /api/v1/carts and GET /api/v1/carts/{id} return complete live state
+        var fleet = (await _client.GetFromJsonAsync<List<CartFleetItemResponse>>("/api/v1/carts"))!;
         var listed = Assert.Single(fleet, c => c.CartId == created.CartId);
         Assert.True(listed.IsOnline);
         Assert.True(listed.HasActiveSession);
         Assert.Equal((short)82, listed.BatteryPct);
 
-        var single = (await _client.GetFromJsonAsync<CartFleetItemResponse>($"/api/v1/admin/carts/{created.CartId}"))!;
+        var single = (await _client.GetFromJsonAsync<CartFleetItemResponse>($"/api/v1/carts/{created.CartId}"))!;
         Assert.Equal(created.CartId, single.CartId);
         Assert.Equal(session.SessionId, single.ActiveSessionId);
 
         // 5. Staff can read dashboard summary, but cannot hit admin cart endpoints
         AuthorizeAs(UserRoles.Staff);
-        Assert.Equal(HttpStatusCode.Forbidden, (await _client.GetAsync("/api/v1/admin/carts")).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await _client.GetAsync("/api/v1/carts")).StatusCode);
         var dashboard = (await _client.GetFromJsonAsync<CartDashboardSummaryResponse>("/api/v1/dashboard/carts/summary"))!;
         Assert.Equal(1, dashboard.Total);
         Assert.Equal(1, dashboard.Active);
@@ -161,7 +161,7 @@ public sealed class CartFleetAndTelemetryTests : IAsyncLifetime
         await adminHub.InvokeAsync("JoinSessionsGroup");
 
         AuthorizeAs(UserRoles.Admin);
-        var created = (await (await _client.PostAsJsonAsync("/api/v1/admin/carts", new CreateCartRequest("2.0.0")))
+        var created = (await (await _client.PostAsJsonAsync("/api/v1/carts", new CreateCartRequest("2.0.0")))
             .Content.ReadFromJsonAsync<CartRegistrationResponse>())!;
 
         await using var cartHub = CreateHub();
@@ -194,13 +194,13 @@ public sealed class CartFleetAndTelemetryTests : IAsyncLifetime
         // Charging battery back to 85% does NOT auto-enable until Admin explicitly re-enables
         await cartHub.InvokeAsync<CartTelemetryResponse>(
             "UpdateCartTelemetry", new UpdateCartTelemetryRequest(BatteryPct: 85, SwVersion: null));
-        var chargedStillDisabled = await _client.GetFromJsonAsync<CartFleetItemResponse>($"/api/v1/admin/carts/{created.CartId}");
+        var chargedStillDisabled = await _client.GetFromJsonAsync<CartFleetItemResponse>($"/api/v1/carts/{created.CartId}");
         Assert.Equal("disabled", chargedStillDisabled!.Status);
         Assert.False(chargedStillDisabled.IsLowBattery);
 
         // Admin re-enables cart -> CartUpdated broadcasts active and StartSession works again
         var patchResp = await _client.PatchAsJsonAsync(
-            $"/api/v1/admin/carts/{created.CartId}/status",
+            $"/api/v1/carts/{created.CartId}/status",
             new UpdateCartStatusRequest(CartStatus.Active));
         Assert.Equal(HttpStatusCode.OK, patchResp.StatusCode);
 
@@ -227,20 +227,20 @@ public sealed class CartFleetAndTelemetryTests : IAsyncLifetime
         await shelfAdminHub.InvokeAsync("JoinShelvesGroup");
 
         AuthorizeAs(UserRoles.Admin);
-        var createdCart = (await (await _client.PostAsJsonAsync("/api/v1/admin/carts", new CreateCartRequest("2.0.0")))
+        var createdCart = (await (await _client.PostAsJsonAsync("/api/v1/carts", new CreateCartRequest("2.0.0")))
             .Content.ReadFromJsonAsync<CartRegistrationResponse>())!;
-        var createdShelf = (await (await _client.PostAsJsonAsync("/api/v1/admin/shelves", new CreateShelfRequest(Label: "Aisle-1")))
+        var createdShelf = (await (await _client.PostAsJsonAsync("/api/v1/shelves", new CreateShelfRequest(Label: "Aisle-1")))
             .Content.ReadFromJsonAsync<ShelfRegistrationResponse>())!;
 
         // Send HTTP telemetry for both cart and shelf -> both become Online
-        using var cartReq = new HttpRequestMessage(HttpMethod.Patch, $"/api/carts/{createdCart.CartId}")
+        using var cartReq = new HttpRequestMessage(HttpMethod.Patch, $"/api/v1/carts/{createdCart.CartId}/telemetry")
         {
             Content = JsonContent.Create(new UpdateCartTelemetryRequest(BatteryPct: 75, SwVersion: null))
         };
         cartReq.Headers.Add("X-Cart-Token", createdCart.HardwareToken);
         Assert.Equal(HttpStatusCode.OK, (await _client.SendAsync(cartReq)).StatusCode);
 
-        using var shelfReq = new HttpRequestMessage(HttpMethod.Patch, $"/api/shelves/{createdShelf.ShelfId}/telemetry")
+        using var shelfReq = new HttpRequestMessage(HttpMethod.Patch, $"/api/v1/shelves/{createdShelf.ShelfId}/telemetry")
         {
             Content = JsonContent.Create(new UpdateShelfTelemetryRequest(BatteryPct: 80))
         };

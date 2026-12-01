@@ -16,7 +16,7 @@ namespace SARE.Api.Tests;
 
 public sealed class ShelfRegistrationAndDashboardTests : IAsyncLifetime
 {
-    private const string Route = "/api/v1/admin/shelves";
+    private const string Route = "/api/v1/shelves";
     private readonly MutableTimeProvider _time = new(new DateTimeOffset(2026, 11, 27, 12, 0, 0, TimeSpan.Zero));
     private readonly CatalogApiFactory _factory;
     private HttpClient _client = null!;
@@ -277,7 +277,7 @@ public sealed class ShelfRegistrationAndDashboardTests : IAsyncLifetime
         // Seed weight before assigning variant, then assign and unassign.
         using var deviceHttp = _factory.CreateClient();
         deviceHttp.DefaultRequestHeaders.Add("X-Shelf-Token", shelf.HardwareToken);
-        var telemetry = await deviceHttp.PatchAsJsonAsync($"/api/shelves/{shelf.ShelfId}/telemetry",
+        var telemetry = await deviceHttp.PatchAsJsonAsync($"/api/v1/shelves/{shelf.ShelfId}/telemetry",
             new UpdateShelfTelemetryRequest(CurrentWeightG: 3000));
         Assert.Equal(HttpStatusCode.OK, telemetry.StatusCode);
 

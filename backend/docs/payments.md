@@ -88,10 +88,11 @@ Content-Type: application/json
 #### قراءة الطرق وإدارتها
 - `GET /api/v1/payment-methods?channel=kiosk|mobile|topup` (عام)
 - `GET /api/v1/sessions/{sessionId}/payment-methods` (مالك الجلسة أو Staff/Admin)
-- `GET /api/v1/admin/payment-methods` (`Admin`)
-- `POST /api/v1/admin/payment-methods` (`Admin`)
-- `PUT /api/v1/admin/payment-methods/{code}` (`Admin` — لتغيير رقم فودافون كاش أو عنوان إنستا باي أو الحدود فورًا)
-- `PATCH /api/v1/admin/payment-methods/{code}/status` (`Admin` — تفعيل/تعطيل فوري)
+- `GET /api/v1/payment-methods/manage` (`Admin` — كل الطرق حتى المعطّلة)
+- `GET /api/v1/payment-methods/{code}` (`Admin` — تفاصيل طريقة دفع محددة)
+- `POST /api/v1/payment-methods` (`Admin`)
+- `PUT /api/v1/payment-methods/{code}` (`Admin` — لتغيير رقم فودافون كاش أو عنوان إنستا باي أو الحدود فورًا)
+- `PATCH /api/v1/payment-methods/{code}/status` (`Admin` — تفعيل/تعطيل فوري)
 
 #### الدفع وربط الجلسات والإيصالات
 - `POST /api/v1/sessions/{sessionId}/claim` (`Authorize` — `{ "claimCode": "..." }`)
@@ -104,16 +105,16 @@ Content-Type: application/json
 #### المحفظة الداخلية (In-App Wallet)
 - `GET /api/v1/wallets/me?limit=25` (العميل: الرصيد + سجل الـ Ledger)
 - `POST /api/v1/wallets/me/topup` (العميل: شحن المحفظة عبر `instapay`, `vodafone_cash`, `cash`, `pos`, `mock_*`)
-- `GET /api/v1/admin/wallets/{userId}` (`Staff` / `Admin`)
-- `POST /api/v1/admin/wallets/{userId}/topup` (`Staff` / `Admin`: شحن كاش فوري بـ `idempotencyKey`)
+- `GET /api/v1/wallets/{userId}` (`Staff` / `Admin`)
+- `POST /api/v1/wallets/{userId}/topup` (`Staff` / `Admin`: شحن كاش فوري بـ `idempotencyKey`)
 
 #### الكاشير والمراجعة الإدارية
-- `GET /api/v1/staff/payments/pending` (`Staff` / `Admin`)
-- `GET /api/v1/staff/payments/by-reference/{referenceCode}` (`Staff` / `Admin`)
-- `POST /api/v1/staff/payments/{paymentId}/confirm` (`Staff` / `Admin`)
-- `POST /api/v1/staff/payments/{paymentId}/reject` (`Staff` / `Admin`)
-- `GET /api/v1/admin/payments/needs-review` (`Admin`)
-- `POST /api/v1/admin/payments/{paymentId}/resolve-review` (`Admin`)
+- `GET /api/v1/payments/pending` (`Staff` / `Admin`)
+- `GET /api/v1/payments/by-reference/{referenceCode}` (`Staff` / `Admin`)
+- `POST /api/v1/payments/{paymentId}/confirm` (`Staff` / `Admin`)
+- `POST /api/v1/payments/{paymentId}/reject` (`Staff` / `Admin`)
+- `GET /api/v1/payments/needs-review` (`Admin`)
+- `POST /api/v1/payments/{paymentId}/resolve-review` (`Admin`)
 
 #### Webhooks والمحاكاة
 - `POST /api/v1/payments/webhooks/transfer-inbox` (`X-Transfer-Secret`)
@@ -164,7 +165,7 @@ services.AddPaymentMethod<PaymobPaymentHandler>();
 
 ### الخطوة 3: أضف الطريقة من لوحة الأدمن (بدون Restart!)
 ```http
-POST /api/v1/admin/payment-methods
+POST /api/v1/payment-methods
 Authorization: Bearer <admin-jwt>
 Content-Type: application/json
 

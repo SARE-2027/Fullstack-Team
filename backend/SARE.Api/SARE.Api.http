@@ -14,16 +14,16 @@ GET {{baseUrl}}/api/v1/categories?page=1&pageSize=20
 ### User: read category without a token
 GET {{baseUrl}}/api/v1/categories/{{categoryId}}
 
-### List categories
-GET {{baseUrl}}/api/v1/admin/categories?page=1&pageSize=20
+### Manage: list categories
+GET {{baseUrl}}/api/v1/categories/manage?page=1&pageSize=20
 Authorization: Bearer {{adminToken}}
 
-### Search categories
-GET {{baseUrl}}/api/v1/admin/categories?search=drinks&page=1&pageSize=20
+### Manage: search categories
+GET {{baseUrl}}/api/v1/categories/manage?search=drinks&page=1&pageSize=20
 Authorization: Bearer {{adminToken}}
 
 ### Create category
-POST {{baseUrl}}/api/v1/admin/categories
+POST {{baseUrl}}/api/v1/categories
 Authorization: Bearer {{adminToken}}
 Content-Type: application/json
 
@@ -32,12 +32,12 @@ Content-Type: application/json
   "nameEn": "Drinks"
 }
 
-### Read category
-GET {{baseUrl}}/api/v1/admin/categories/{{categoryId}}
+### Manage: read category
+GET {{baseUrl}}/api/v1/categories/{{categoryId}}/manage
 Authorization: Bearer {{adminToken}}
 
 ### Update category
-PUT {{baseUrl}}/api/v1/admin/categories/{{categoryId}}
+PUT {{baseUrl}}/api/v1/categories/{{categoryId}}
 Authorization: Bearer {{adminToken}}
 Content-Type: application/json
 
@@ -47,7 +47,7 @@ Content-Type: application/json
 }
 
 ### Delete an empty category
-DELETE {{baseUrl}}/api/v1/admin/categories/{{categoryId}}
+DELETE {{baseUrl}}/api/v1/categories/{{categoryId}}
 Authorization: Bearer {{adminToken}}
 
 ### User: list available products
@@ -56,20 +56,20 @@ GET {{baseUrl}}/api/v1/products?page=1&pageSize=20&sortBy=nameEn
 ### User: available product details
 GET {{baseUrl}}/api/v1/products/{{productId}}
 
-### Staff: inspect products including inactive products
-GET {{baseUrl}}/api/v1/staff/products?page=1&pageSize=20
+### Manage (Staff/Admin): inspect products including inactive products
+GET {{baseUrl}}/api/v1/products/manage?page=1&pageSize=20
 Authorization: Bearer {{staffToken}}
 
-### Staff: product details
-GET {{baseUrl}}/api/v1/staff/products/{{productId}}
+### Manage (Staff/Admin): product details
+GET {{baseUrl}}/api/v1/products/{{productId}}/manage
 Authorization: Bearer {{staffToken}}
 
-### Admin: list products
-GET {{baseUrl}}/api/v1/admin/products?categoryId={{categoryId}}&isActive=true&page=1&pageSize=20
+### Manage (Admin): filter products
+GET {{baseUrl}}/api/v1/products/manage?categoryId={{categoryId}}&isActive=true&page=1&pageSize=20
 Authorization: Bearer {{adminToken}}
 
 ### Admin: create product
-POST {{baseUrl}}/api/v1/admin/products
+POST {{baseUrl}}/api/v1/products
 Authorization: Bearer {{adminToken}}
 Content-Type: application/json
 
@@ -81,12 +81,8 @@ Content-Type: application/json
   "isActive": true
 }
 
-### Admin: product details, options and variants
-GET {{baseUrl}}/api/v1/admin/products/{{productId}}
-Authorization: Bearer {{adminToken}}
-
 ### Admin: update product
-PUT {{baseUrl}}/api/v1/admin/products/{{productId}}
+PUT {{baseUrl}}/api/v1/products/{{productId}}
 Authorization: Bearer {{adminToken}}
 Content-Type: application/json
 
@@ -99,7 +95,7 @@ Content-Type: application/json
 }
 
 ### Admin: deactivate product
-PATCH {{baseUrl}}/api/v1/admin/products/{{productId}}/status
+PATCH {{baseUrl}}/api/v1/products/{{productId}}/status
 Authorization: Bearer {{adminToken}}
 Content-Type: application/json
 
@@ -112,7 +108,7 @@ GET {{baseUrl}}/api/v1/dashboard/products/summary
 Authorization: Bearer {{staffToken}}
 
 ### Admin: upload or replace product image
-POST {{baseUrl}}/api/v1/admin/products/{{productId}}/image
+POST {{baseUrl}}/api/v1/products/{{productId}}/image
 Authorization: Bearer {{adminToken}}
 Content-Type: multipart/form-data; boundary=sare-image
 
@@ -124,48 +120,48 @@ Content-Type: image/png
 --sare-image--
 
 ### Admin: remove product image
-DELETE {{baseUrl}}/api/v1/admin/products/{{productId}}/image
+DELETE {{baseUrl}}/api/v1/products/{{productId}}/image
 Authorization: Bearer {{adminToken}}
 
-### Admin: list options and values
-GET {{baseUrl}}/api/v1/admin/products/{{productId}}/options
+### Manage (Staff/Admin): list options and values
+GET {{baseUrl}}/api/v1/products/{{productId}}/options/manage
 Authorization: Bearer {{adminToken}}
 
 ### Admin: create option
-POST {{baseUrl}}/api/v1/admin/products/{{productId}}/options
+POST {{baseUrl}}/api/v1/products/{{productId}}/options
 Authorization: Bearer {{adminToken}}
 Content-Type: application/json
 
 { "nameAr": "الحجم", "nameEn": "Size" }
 
-### Admin: read option
-GET {{baseUrl}}/api/v1/admin/products/{{productId}}/options/{{optionId}}
+### Manage (Staff/Admin): read option
+GET {{baseUrl}}/api/v1/products/{{productId}}/options/{{optionId}}/manage
 Authorization: Bearer {{adminToken}}
 
 ### Admin: rename option
-PUT {{baseUrl}}/api/v1/admin/products/{{productId}}/options/{{optionId}}
+PUT {{baseUrl}}/api/v1/products/{{productId}}/options/{{optionId}}
 Authorization: Bearer {{adminToken}}
 Content-Type: application/json
 
 { "nameAr": "حجم العبوة", "nameEn": "Pack size" }
 
-### Admin: list option values
-GET {{baseUrl}}/api/v1/admin/products/{{productId}}/options/{{optionId}}/values
+### Manage (Staff/Admin): list option values
+GET {{baseUrl}}/api/v1/products/{{productId}}/options/{{optionId}}/values/manage
 Authorization: Bearer {{adminToken}}
 
 ### Admin: create option value
-POST {{baseUrl}}/api/v1/admin/products/{{productId}}/options/{{optionId}}/values
+POST {{baseUrl}}/api/v1/products/{{productId}}/options/{{optionId}}/values
 Authorization: Bearer {{adminToken}}
 Content-Type: application/json
 
 { "valueAr": "صغير", "valueEn": "Small" }
 
-### Admin: read option value
-GET {{baseUrl}}/api/v1/admin/products/{{productId}}/options/{{optionId}}/values/{{valueId}}
+### Manage (Staff/Admin): read option value
+GET {{baseUrl}}/api/v1/products/{{productId}}/options/{{optionId}}/values/{{valueId}}/manage
 Authorization: Bearer {{adminToken}}
 
 ### Admin: rename option value
-PUT {{baseUrl}}/api/v1/admin/products/{{productId}}/options/{{optionId}}/values/{{valueId}}
+PUT {{baseUrl}}/api/v1/products/{{productId}}/options/{{optionId}}/values/{{valueId}}
 Authorization: Bearer {{adminToken}}
 Content-Type: application/json
 
@@ -174,12 +170,8 @@ Content-Type: application/json
 ### Public: options used by available variants
 GET {{baseUrl}}/api/v1/products/{{productId}}/options
 
-### Staff: all options and values
-GET {{baseUrl}}/api/v1/staff/products/{{productId}}/options
-Authorization: Bearer {{staffToken}}
-
 ### Admin: create variant with an option value (use [] for no options)
-POST {{baseUrl}}/api/v1/admin/products/{{productId}}/variants
+POST {{baseUrl}}/api/v1/products/{{productId}}/variants
 Authorization: Bearer {{adminToken}}
 Content-Type: application/json
 
@@ -191,20 +183,20 @@ Content-Type: application/json
   "optionValueIds": ["{{valueId}}"]
 }
 
-### Admin: search all variants
-GET {{baseUrl}}/api/v1/admin/variants?search=622&categoryId={{categoryId}}&page=1&pageSize=20
+### Manage (Staff/Admin): search all variants
+GET {{baseUrl}}/api/v1/variants/manage?search=622&categoryId={{categoryId}}&page=1&pageSize=20
 Authorization: Bearer {{adminToken}}
 
-### Admin: variants for a product
-GET {{baseUrl}}/api/v1/admin/products/{{productId}}/variants
+### Manage (Staff/Admin): variants for a product
+GET {{baseUrl}}/api/v1/products/{{productId}}/variants/manage
 Authorization: Bearer {{adminToken}}
 
-### Admin: read variant
-GET {{baseUrl}}/api/v1/admin/variants/{{variantId}}
+### Manage (Staff/Admin): read variant
+GET {{baseUrl}}/api/v1/variants/{{variantId}}/manage
 Authorization: Bearer {{adminToken}}
 
 ### Admin: update variant and its option associations
-PUT {{baseUrl}}/api/v1/admin/products/{{productId}}/variants/{{variantId}}
+PUT {{baseUrl}}/api/v1/products/{{productId}}/variants/{{variantId}}
 Authorization: Bearer {{adminToken}}
 Content-Type: application/json
 
@@ -231,27 +223,27 @@ GET {{baseUrl}}/api/v1/variants/by-barcode/6221234567890
 ### Public: barcode query form (also supports URL-encoded slashes)
 GET {{baseUrl}}/api/v1/variants/by-barcode?barcode=6221234567890
 
-### Staff: all variants including inactive ones
-GET {{baseUrl}}/api/v1/staff/variants?isActive=false
+### Manage (Staff/Admin): all variants including inactive ones
+GET {{baseUrl}}/api/v1/variants/manage?isActive=false
 Authorization: Bearer {{staffToken}}
 
-### Staff: barcode lookup including inactive variants
-GET {{baseUrl}}/api/v1/staff/variants/by-barcode?barcode=6221234567890
+### Manage (Staff/Admin): barcode lookup including inactive variants
+GET {{baseUrl}}/api/v1/variants/by-barcode/manage?barcode=6221234567890
 Authorization: Bearer {{staffToken}}
 
 ### Admin: deactivate variant (keeps invoice references)
-PATCH {{baseUrl}}/api/v1/admin/products/{{productId}}/variants/{{variantId}}/status
+PATCH {{baseUrl}}/api/v1/products/{{productId}}/variants/{{variantId}}/status
 Authorization: Bearer {{adminToken}}
 Content-Type: application/json
 
 { "isActive": false }
 
 ### Admin: delete unused value (409 if used by any variant)
-DELETE {{baseUrl}}/api/v1/admin/products/{{productId}}/options/{{optionId}}/values/{{valueId}}
+DELETE {{baseUrl}}/api/v1/products/{{productId}}/options/{{optionId}}/values/{{valueId}}
 Authorization: Bearer {{adminToken}}
 
 ### Admin: delete unused option (409 if any value is used)
-DELETE {{baseUrl}}/api/v1/admin/products/{{productId}}/options/{{optionId}}
+DELETE {{baseUrl}}/api/v1/products/{{productId}}/options/{{optionId}}
 Authorization: Bearer {{adminToken}}
 
 ### Dashboard: complete catalog counters
@@ -262,11 +254,11 @@ Authorization: Bearer {{staffToken}}
 GET {{baseUrl}}/api/v1/payment-methods?channel=kiosk
 
 ### Admin: list all configured payment methods
-GET {{baseUrl}}/api/v1/admin/payment-methods
+GET {{baseUrl}}/api/v1/payment-methods/manage
 Authorization: Bearer {{adminToken}}
 
 ### Admin: update Vodafone Cash merchant wallet phone without restart
-PUT {{baseUrl}}/api/v1/admin/payment-methods/vodafone_cash
+PUT {{baseUrl}}/api/v1/payment-methods/vodafone_cash
 Authorization: Bearer {{adminToken}}
 Content-Type: application/json
 
@@ -289,7 +281,7 @@ Content-Type: application/json
 }
 
 ### Staff: list pending cashier & transfer queue
-GET {{baseUrl}}/api/v1/staff/payments/pending
+GET {{baseUrl}}/api/v1/payments/pending
 Authorization: Bearer {{staffToken}}
 
 ### Transfer Inbox Webhook: Vodafone Cash / InstaPay SMS auto-match
@@ -302,4 +294,3 @@ Content-Type: application/json
   "rawMessage": "تم استلام مبلغ 65.00 جنيه من رقم 01012345678 رصيدك الحالي 500 جنيه",
   "externalEventId": "sms-demo-001"
 }
-

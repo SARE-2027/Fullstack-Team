@@ -130,7 +130,7 @@ public sealed class ShelfHardeningTests : IAsyncLifetime
         Assert.Contains(pickupBroadcast.Matches, m => m.SessionId == sessionB.SessionId && m.CartMovementId == enterB.Movement.MovementId && m.Quantity == 1);
 
         var movements = await _client.GetFromJsonAsync<List<ShelfMovementResponse>>(
-            $"/api/v1/admin/shelves/{shelf.ShelfId}/movements");
+            $"/api/v1/shelves/{shelf.ShelfId}/movements");
         var trackedPickup = movements!.Single(m => m.Id == pickup.Movement.Id);
         Assert.Equal("Resolved", trackedPickup.ResolutionStatus);
         Assert.Equal("PARTIALLY_MATCHED_AND_RETURNED", trackedPickup.ReasonCode);
@@ -162,7 +162,7 @@ public sealed class ShelfHardeningTests : IAsyncLifetime
         Assert.Equal(1, anomalyA.Shelf.OpenAttentionCount);
 
         // Reassign shelf from Variant A to Variant B -> old open movements must be closed with VARIANT_REASSIGNED.
-        var assignResp = await _client.PutAsJsonAsync($"/api/v1/admin/shelves/{shelf.ShelfId}/variant",
+        var assignResp = await _client.PutAsJsonAsync($"/api/v1/shelves/{shelf.ShelfId}/variant",
             new AssignShelfVariantRequest(_variantBId));
         Assert.Equal(HttpStatusCode.OK, assignResp.StatusCode);
         var reassigned = (await assignResp.Content.ReadFromJsonAsync<ShelfSummaryResponse>())!;
@@ -170,7 +170,7 @@ public sealed class ShelfHardeningTests : IAsyncLifetime
         Assert.Equal(0, reassigned.OpenAttentionCount);
 
         var movements = await _client.GetFromJsonAsync<List<ShelfMovementResponse>>(
-            $"/api/v1/admin/shelves/{shelf.ShelfId}/movements");
+            $"/api/v1/shelves/{shelf.ShelfId}/movements");
         Assert.All(movements!, m =>
         {
             Assert.Equal("Resolved", m.ResolutionStatus);
@@ -233,21 +233,21 @@ public sealed class ShelfHardeningTests : IAsyncLifetime
             new ReportShelfMovementRequest(Guid.NewGuid(), 4, 3500, 3000, true, UtcNow()));
 
         // 1. Manually resolve p1 via POST .../movements/{id}/resolve (idempotent on repeat).
-        var resolveResp = await _client.PostAsync($"/api/v1/admin/shelves/{shelf.ShelfId}/movements/{p1.Movement.Id}/resolve", null);
+        var resolveResp = await _client.PostAsync($"/api/v1/shelves/{shelf.ShelfId}/movements/{p1.Movement.Id}/resolve", null);
         Assert.Equal(HttpStatusCode.OK, resolveResp.StatusCode);
-        var resolveRepeat = await _client.PostAsync($"/api/v1/admin/shelves/{shelf.ShelfId}/movements/{p1.Movement.Id}/resolve", null);
+        var resolveRepeat = await _client.PostAsync($"/api/v1/shelves/{shelf.ShelfId}/movements/{p1.Movement.Id}/resolve", null);
         Assert.Equal(HttpStatusCode.OK, resolveRepeat.StatusCode);
         var summaryAfterSingle = (await resolveRepeat.Content.ReadFromJsonAsync<ShelfSummaryResponse>())!;
         Assert.Equal(3, summaryAfterSingle.PendingPickupCount);
         Assert.Equal(2, summaryAfterSingle.OverduePickupCount);
 
         // 2. Default reconcile (includeOverduePickups=false) does NOT close p2/p3; with true it DOES close overdue p2/p3 and keeps fresh p4.
-        var normalReconcile = await _client.PostAsync($"/api/v1/admin/shelves/{shelf.ShelfId}/reconcile", null);
+        var normalReconcile = await _client.PostAsync($"/api/v1/shelves/{shelf.ShelfId}/reconcile", null);
         var afterNormal = (await normalReconcile.Content.ReadFromJsonAsync<ShelfSummaryResponse>())!;
         Assert.Equal(2, afterNormal.OverduePickupCount);
 
         var overdueReconcile = await _client.PostAsync(
-            $"/api/v1/admin/shelves/{shelf.ShelfId}/reconcile?includeOverduePickups=true", null);
+            $"/api/v1/shelves/{shelf.ShelfId}/reconcile?includeOverduePickups=true", null);
         var afterOverdueReconcile = (await overdueReconcile.Content.ReadFromJsonAsync<ShelfSummaryResponse>())!;
         Assert.Equal(0, afterOverdueReconcile.OverduePickupCount);
         Assert.Equal(1, afterOverdueReconcile.PendingPickupCount); // p4 stays Pending!
@@ -264,7 +264,7 @@ public sealed class ShelfHardeningTests : IAsyncLifetime
         }
 
         var movements = await _client.GetFromJsonAsync<List<ShelfMovementResponse>>(
-            $"/api/v1/admin/shelves/{shelf.ShelfId}/movements");
+            $"/api/v1/shelves/{shelf.ShelfId}/movements");
         Assert.Equal("MANUALLY_RESOLVED", movements!.Single(m => m.Id == p1.Movement.Id).ReasonCode);
         Assert.Equal("OVERDUE_RECONCILED", movements!.Single(m => m.Id == p2.Movement.Id).ReasonCode);
         Assert.Equal("OVERDUE_EXPIRED", movements!.Single(m => m.Id == p4.Movement.Id).ReasonCode);
@@ -286,12 +286,12 @@ public sealed class ShelfHardeningTests : IAsyncLifetime
         await shelfHub.InvokeAsync<ShelfSummaryResponse>("JoinShelfGroup", shelf.ShelfId, shelf.HardwareToken);
 
         // Restocking mode telemetry recalculates EstimatedQuantity directly.
-        await _client.PatchAsJsonAsync($"/api/v1/admin/shelves/{shelf.ShelfId}/status",
+        await _client.PatchAsJsonAsync($"/api/v1/shelves/{shelf.ShelfId}/status",
             new UpdateShelfStatusRequest(ShelfStatus.Restocking));
         var restockTel = await shelfHub.InvokeAsync<ShelfTelemetryResponse>("UpdateShelfTelemetry",
             new UpdateShelfTelemetryRequest(CurrentWeightG: 3000));
         Assert.Equal(6, restockTel.EstimatedQuantity);
-        await _client.PatchAsJsonAsync($"/api/v1/admin/shelves/{shelf.ShelfId}/status",
+        await _client.PatchAsJsonAsync($"/api/v1/shelves/{shelf.ShelfId}/status",
             new UpdateShelfStatusRequest(ShelfStatus.Active));
 
         // Battery drops to 9% -> emits 1 alert. Repeated 8% and 14%->9% without recovery above 15% must NOT re-alert.
@@ -332,7 +332,7 @@ public sealed class ShelfHardeningTests : IAsyncLifetime
     [Fact]
     public async Task CreateRejectsEmptyVariantAndListSupportsFilteringAndPagination()
     {
-        var badCreate = await _client.PostAsJsonAsync("/api/v1/admin/shelves",
+        var badCreate = await _client.PostAsJsonAsync("/api/v1/shelves",
             new CreateShelfRequest("Invalid-Variant", Guid.Empty));
         Assert.Equal(HttpStatusCode.BadRequest, badCreate.StatusCode);
 
@@ -340,7 +340,7 @@ public sealed class ShelfHardeningTests : IAsyncLifetime
         var s2 = await CreateShelfAsync("Beta-Cake", _variantBId, lowStockThreshold: 5);
         var s3 = await CreateShelfAsync("Gamma-Disabled", _variantAId, lowStockThreshold: 2);
 
-        await _client.PatchAsJsonAsync($"/api/v1/admin/shelves/{s3.ShelfId}/status",
+        await _client.PatchAsJsonAsync($"/api/v1/shelves/{s3.ShelfId}/status",
             new UpdateShelfStatusRequest(ShelfStatus.Disabled));
 
         await _factory.InDatabaseAsync(async db =>
@@ -357,23 +357,23 @@ public sealed class ShelfHardeningTests : IAsyncLifetime
         });
 
         var page1 = await _client.GetFromJsonAsync<PagedResponse<ShelfSummaryResponse>>(
-            "/api/v1/admin/shelves?page=1&pageSize=2");
+            "/api/v1/shelves?page=1&pageSize=2");
         Assert.Equal(3, page1!.TotalCount);
         Assert.Equal(2, page1.Items.Count);
         Assert.Equal("Alpha-Bread", page1.Items[0].Label);
 
         var lowStockOnline = await _client.GetFromJsonAsync<PagedResponse<ShelfSummaryResponse>>(
-            "/api/v1/admin/shelves?lowStockOnly=true&onlineOnly=true");
+            "/api/v1/shelves?lowStockOnly=true&onlineOnly=true");
         var single = Assert.Single(lowStockOnline!.Items);
         Assert.Equal(s1.ShelfId, single.ShelfId);
 
         var searchByBarcode = await _client.GetFromJsonAsync<PagedResponse<ShelfSummaryResponse>>(
-            $"/api/v1/admin/shelves?search={BarcodeB}");
+            $"/api/v1/shelves?search={BarcodeB}");
         var matched = Assert.Single(searchByBarcode!.Items);
         Assert.Equal(s2.ShelfId, matched.ShelfId);
 
         var disabledOnly = await _client.GetFromJsonAsync<PagedResponse<ShelfSummaryResponse>>(
-            "/api/v1/admin/shelves?status=Disabled");
+            "/api/v1/shelves?status=Disabled");
         Assert.Equal(s3.ShelfId, Assert.Single(disabledOnly!.Items).ShelfId);
     }
 
@@ -389,17 +389,17 @@ public sealed class ShelfHardeningTests : IAsyncLifetime
         adminClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", limitedFactory.CreateToken("Admin"));
         await limitedFactory.InDatabaseAsync(async db => await db.Database.EnsureCreatedAsync());
 
-        var createResp = await adminClient.PostAsJsonAsync("/api/v1/admin/shelves", new CreateShelfRequest("Rate-Limited"));
+        var createResp = await adminClient.PostAsJsonAsync("/api/v1/shelves", new CreateShelfRequest("Rate-Limited"));
         var shelf = (await createResp.Content.ReadFromJsonAsync<ShelfRegistrationResponse>())!;
 
         using var deviceClient = limitedFactory.CreateClient();
         deviceClient.DefaultRequestHeaders.Add("X-Shelf-Token", shelf.HardwareToken);
 
-        Assert.Equal(HttpStatusCode.OK, (await deviceClient.PatchAsJsonAsync($"/api/shelves/{shelf.ShelfId}/telemetry",
+        Assert.Equal(HttpStatusCode.OK, (await deviceClient.PatchAsJsonAsync($"/api/v1/shelves/{shelf.ShelfId}/telemetry",
             new UpdateShelfTelemetryRequest(BatteryPct: 90))).StatusCode);
-        Assert.Equal(HttpStatusCode.OK, (await deviceClient.PatchAsJsonAsync($"/api/shelves/{shelf.ShelfId}/telemetry",
+        Assert.Equal(HttpStatusCode.OK, (await deviceClient.PatchAsJsonAsync($"/api/v1/shelves/{shelf.ShelfId}/telemetry",
             new UpdateShelfTelemetryRequest(BatteryPct: 89))).StatusCode);
-        Assert.Equal(HttpStatusCode.TooManyRequests, (await deviceClient.PatchAsJsonAsync($"/api/shelves/{shelf.ShelfId}/telemetry",
+        Assert.Equal(HttpStatusCode.TooManyRequests, (await deviceClient.PatchAsJsonAsync($"/api/v1/shelves/{shelf.ShelfId}/telemetry",
             new UpdateShelfTelemetryRequest(BatteryPct: 88))).StatusCode);
     }
 
@@ -506,7 +506,7 @@ public sealed class ShelfHardeningTests : IAsyncLifetime
         Assert.Equal(0, clearedFull.Shelf.OpenAttentionCount);
 
         // 2. Restocking small weight bump (k = 0) produces EstimatedQuantityDelta == 0 instead of +/-1.
-        await _client.PatchAsJsonAsync($"/api/v1/admin/shelves/{fullShelf.ShelfId}/status",
+        await _client.PatchAsJsonAsync($"/api/v1/shelves/{fullShelf.ShelfId}/status",
             new UpdateShelfStatusRequest(ShelfStatus.Restocking));
         await fullHub.InvokeAsync<ShelfTelemetryResponse>("UpdateShelfTelemetry",
             new UpdateShelfTelemetryRequest(CurrentWeightG: 4000));
@@ -531,7 +531,7 @@ public sealed class ShelfHardeningTests : IAsyncLifetime
             new UpdateShelfTelemetryRequest(CurrentWeightG: 25));
         Assert.True(telemetryStillDrifted.HasWeightDrift);
 
-        var summaryStillOpen = (await _client.GetFromJsonAsync<ShelfSummaryResponse>($"/api/v1/admin/shelves/{emptyShelf.ShelfId}"))!;
+        var summaryStillOpen = (await _client.GetFromJsonAsync<ShelfSummaryResponse>($"/api/v1/shelves/{emptyShelf.ShelfId}"))!;
         Assert.Equal(1, summaryStillOpen.OpenAttentionCount);
         Assert.True(summaryStillOpen.HasWeightDrift);
 
@@ -539,7 +539,7 @@ public sealed class ShelfHardeningTests : IAsyncLifetime
             new UpdateShelfTelemetryRequest(CurrentWeightG: 0));
         Assert.False(telemetryReturnedToZero.HasWeightDrift);
 
-        var summaryCleared = (await _client.GetFromJsonAsync<ShelfSummaryResponse>($"/api/v1/admin/shelves/{emptyShelf.ShelfId}"))!;
+        var summaryCleared = (await _client.GetFromJsonAsync<ShelfSummaryResponse>($"/api/v1/shelves/{emptyShelf.ShelfId}"))!;
         Assert.Equal(0, summaryCleared.OpenAttentionCount);
         Assert.False(summaryCleared.HasWeightDrift);
     }
@@ -587,7 +587,7 @@ public sealed class ShelfHardeningTests : IAsyncLifetime
         Assert.False(anomalyAlerts.Reader.TryRead(out _));
 
         // Reconciling recalculates EstimatedQuantity and clears HasWeightDrift.
-        var reconcileResp = await _client.PostAsync($"/api/v1/admin/shelves/{shelf.ShelfId}/reconcile", null);
+        var reconcileResp = await _client.PostAsync($"/api/v1/shelves/{shelf.ShelfId}/reconcile", null);
         Assert.Equal(HttpStatusCode.OK, reconcileResp.StatusCode);
         var reconciled = (await reconcileResp.Content.ReadFromJsonAsync<ShelfSummaryResponse>())!;
         Assert.Equal(1, reconciled.EstimatedQuantity);
@@ -679,9 +679,9 @@ public sealed class ShelfHardeningTests : IAsyncLifetime
             await db.SaveChangesAsync();
         });
 
-        var cart = (await (await client.PostAsJsonAsync("/api/v1/admin/carts", new CreateCartRequest("pi-bg")))
+        var cart = (await (await client.PostAsJsonAsync("/api/v1/carts", new CreateCartRequest("pi-bg")))
             .Content.ReadFromJsonAsync<CartRegistrationResponse>())!;
-        var shelf = (await (await client.PostAsJsonAsync("/api/v1/admin/shelves", new CreateShelfRequest("BG-Shelf", variantId)))
+        var shelf = (await (await client.PostAsJsonAsync("/api/v1/shelves", new CreateShelfRequest("BG-Shelf", variantId)))
             .Content.ReadFromJsonAsync<ShelfRegistrationResponse>())!;
 
         await using var shelfHub = CreateHub(asyncFactory, "/hubs/shelf");
@@ -739,7 +739,7 @@ public sealed class ShelfHardeningTests : IAsyncLifetime
         var staffReq = await cartHub.InvokeAsync<CartMovementResult>("RequestStaff", session.SessionId,
             new CartAuditCommand(Guid.NewGuid(), Guid.NewGuid(), 1, bootId, session.Version));
 
-        var startResp = await _client.PostAsJsonAsync($"/api/v1/admin/sessions/{session.SessionId}/audit/start",
+        var startResp = await _client.PostAsJsonAsync($"/api/v1/sessions/{session.SessionId}/audit/start",
             new CartAuditCommand(Guid.NewGuid(), Guid.NewGuid(), 2, bootId, staffReq.Session.Version));
         Assert.Equal(HttpStatusCode.OK, startResp.StatusCode);
         var started = (await startResp.Content.ReadFromJsonAsync<CartMovementResult>())!;
@@ -759,7 +759,7 @@ public sealed class ShelfHardeningTests : IAsyncLifetime
         Assert.Equal("Pending", openPickup.Movement.ResolutionStatus);
         Assert.Equal(1, openPickup.Movement.RemainingQuantity);
 
-        var commitResp = await _client.PostAsJsonAsync($"/api/v1/admin/sessions/{session.SessionId}/audit/commit",
+        var commitResp = await _client.PostAsJsonAsync($"/api/v1/sessions/{session.SessionId}/audit/commit",
             new CartAuditCommand(Guid.NewGuid(), Guid.NewGuid(), 4, bootId, auditScan.Session.Version)
             { AuditId = auditId });
         Assert.Equal(HttpStatusCode.OK, commitResp.StatusCode);
@@ -768,7 +768,7 @@ public sealed class ShelfHardeningTests : IAsyncLifetime
         Assert.Single(committed.Session.Items);
 
         var movements = await _client.GetFromJsonAsync<List<ShelfMovementResponse>>(
-            $"/api/v1/admin/shelves/{shelf.ShelfId}/movements");
+            $"/api/v1/shelves/{shelf.ShelfId}/movements");
         var tracked = Assert.Single(movements!);
         Assert.Equal(openPickup.Movement.Id, tracked.Id);
         Assert.Equal("Pending", tracked.ResolutionStatus);
@@ -778,7 +778,7 @@ public sealed class ShelfHardeningTests : IAsyncLifetime
         Assert.Null(tracked.MatchedCartMovementId);
         Assert.Null(tracked.Matches);
 
-        var summary = (await _client.GetFromJsonAsync<ShelfSummaryResponse>($"/api/v1/admin/shelves/{shelf.ShelfId}"))!;
+        var summary = (await _client.GetFromJsonAsync<ShelfSummaryResponse>($"/api/v1/shelves/{shelf.ShelfId}"))!;
         Assert.Equal(1, summary.PendingPickupCount);
     }
 
@@ -786,7 +786,7 @@ public sealed class ShelfHardeningTests : IAsyncLifetime
 
     private async Task<ShelfRegistrationResponse> CreateShelfAsync(string label, Guid variantId, int lowStockThreshold = 2)
     {
-        var resp = await _client.PostAsJsonAsync("/api/v1/admin/shelves",
+        var resp = await _client.PostAsJsonAsync("/api/v1/shelves",
             new CreateShelfRequest(label, variantId, lowStockThreshold));
         Assert.Equal(HttpStatusCode.Created, resp.StatusCode);
         return (await resp.Content.ReadFromJsonAsync<ShelfRegistrationResponse>())!;
@@ -794,7 +794,7 @@ public sealed class ShelfHardeningTests : IAsyncLifetime
 
     private async Task<CartRegistrationResponse> CreateCartAsync()
     {
-        var resp = await _client.PostAsJsonAsync("/api/v1/admin/carts", new CreateCartRequest("pi-v1"));
+        var resp = await _client.PostAsJsonAsync("/api/v1/carts", new CreateCartRequest("pi-v1"));
         Assert.Equal(HttpStatusCode.Created, resp.StatusCode);
         return (await resp.Content.ReadFromJsonAsync<CartRegistrationResponse>())!;
     }

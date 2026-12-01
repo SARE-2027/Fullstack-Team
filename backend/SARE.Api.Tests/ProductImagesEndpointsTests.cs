@@ -16,7 +16,7 @@ public sealed class ProductImagesEndpointsTests : IAsyncLifetime
     private HttpClient _client = null!;
     private readonly Guid _productId = Guid.NewGuid();
     private readonly Guid _categoryId = Guid.NewGuid();
-    private string Route => $"/api/v1/admin/products/{_productId}/image";
+    private string Route => $"/api/v1/products/{_productId}/image";
     private static readonly byte[] Png = Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aRGoAAAAASUVORK5CYII=");
 
     public async Task InitializeAsync()
@@ -68,8 +68,8 @@ public sealed class ProductImagesEndpointsTests : IAsyncLifetime
         Assert.Equal(HttpStatusCode.BadRequest, (await _client.PostAsync(Route, empty)).StatusCode);
         var huge = new byte[5 * 1024 * 1024 + 1]; Png.CopyTo(huge, 0);
         Assert.Equal(HttpStatusCode.RequestEntityTooLarge, (await UploadAsync(huge)).StatusCode);
-        Assert.Equal(HttpStatusCode.NotFound, (await UploadAsync(Png, route: $"/api/v1/admin/products/{Guid.NewGuid()}/image")).StatusCode);
-        Assert.Equal(HttpStatusCode.NotFound, (await _client.DeleteAsync($"/api/v1/admin/products/{Guid.NewGuid()}/image")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await UploadAsync(Png, route: $"/api/v1/products/{Guid.NewGuid()}/image")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await _client.DeleteAsync($"/api/v1/products/{Guid.NewGuid()}/image")).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await _client.GetAsync(original.ImageUrl)).StatusCode);
         Assert.Single(Directory.GetFiles(_factory.ImageRoot));
     }
@@ -104,9 +104,9 @@ public sealed class ProductImagesEndpointsTests : IAsyncLifetime
     {
         var product = (await (await UploadAsync(Png)).Content.ReadFromJsonAsync<ProductResponse>())!;
         var request = new ProductRequest(_categoryId, "منتج", "Product", product.ImageUrl);
-        Assert.Equal(HttpStatusCode.BadRequest, (await _client.PostAsJsonAsync("/api/v1/admin/products", request)).StatusCode);
-        Assert.Equal(HttpStatusCode.OK, (await _client.PutAsJsonAsync($"/api/v1/admin/products/{_productId}", request)).StatusCode);
-        Assert.Equal(HttpStatusCode.OK, (await _client.PutAsJsonAsync($"/api/v1/admin/products/{_productId}", request with { ImageUrl = "https://example.com/product.png" })).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await _client.PostAsJsonAsync("/api/v1/products", request)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await _client.PutAsJsonAsync($"/api/v1/products/{_productId}", request)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await _client.PutAsJsonAsync($"/api/v1/products/{_productId}", request with { ImageUrl = "https://example.com/product.png" })).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await _client.GetAsync(product.ImageUrl)).StatusCode);
         Assert.Empty(Directory.GetFiles(_factory.ImageRoot));
     }

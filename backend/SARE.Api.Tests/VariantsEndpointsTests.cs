@@ -15,7 +15,7 @@ public sealed class VariantsEndpointsTests : IAsyncLifetime
     private HttpClient _client = null!;
     private readonly Guid _productId = Guid.NewGuid();
     private readonly Guid _categoryId = Guid.NewGuid();
-    private string Route => $"/api/v1/admin/products/{_productId}/variants";
+    private string Route => $"/api/v1/products/{_productId}/variants";
     public async Task InitializeAsync()
     {
         _client = _factory.CreateClient(); SetRole("admin");
@@ -39,12 +39,12 @@ public sealed class VariantsEndpointsTests : IAsyncLifetime
         Assert.Equal("chips-1", variant.Barcode); Assert.Equal(small, Assert.Single(variant.OptionValueIds));
         Assert.Equal(small, Assert.Single(variant.Options).SelectedValueId);
         Assert.Equal(2, Assert.Single(variant.Options).Values.Count);
-        Assert.Equal($"/api/v1/admin/variants/{variant.Id}", response.Headers.Location!.AbsolutePath);
+        Assert.Equal($"/api/v1/variants/{variant.Id}/manage", response.Headers.Location!.AbsolutePath);
         Assert.Equal(variant.Id, (await _client.GetFromJsonAsync<ProductVariantResponse>(response.Headers.Location))!.Id);
-        Assert.Equal(variant.Id, (await _client.GetFromJsonAsync<ProductVariantResponse>("/api/v1/admin/variants/by-barcode/chips-1"))!.Id);
-        Assert.Equal(variant.Id, (await _client.GetFromJsonAsync<ProductVariantResponse>("/api/v1/admin/variants/by-barcode?barcode=chips-1"))!.Id);
-        Assert.Single((await _client.GetFromJsonAsync<PagedResponse<ProductVariantResponse>>(Route))!.Items);
-        Assert.Single((await _client.GetFromJsonAsync<PagedResponse<ProductVariantResponse>>($"/api/v1/admin/variants?search=CHIPS&categoryId={_categoryId}"))!.Items);
+        Assert.Equal(variant.Id, (await _client.GetFromJsonAsync<ProductVariantResponse>("/api/v1/variants/by-barcode/chips-1/manage"))!.Id);
+        Assert.Equal(variant.Id, (await _client.GetFromJsonAsync<ProductVariantResponse>("/api/v1/variants/by-barcode/manage?barcode=chips-1"))!.Id);
+        Assert.Single((await _client.GetFromJsonAsync<PagedResponse<ProductVariantResponse>>($"{Route}/manage"))!.Items);
+        Assert.Single((await _client.GetFromJsonAsync<PagedResponse<ProductVariantResponse>>($"/api/v1/variants/manage?search=CHIPS&categoryId={_categoryId}"))!.Items);
 
         var update = await _client.PutAsJsonAsync($"{Route}/{variant.Id}", Request("code/2", [large]) with { PriceMinor = 2000, WeightG = 300 });
         Assert.Equal(HttpStatusCode.OK, update.StatusCode);
@@ -53,32 +53,32 @@ public sealed class VariantsEndpointsTests : IAsyncLifetime
         Assert.Equal(large, Assert.Single(updated.Options).SelectedValueId);
         Assert.True(updated.UpdatedAt > variant.UpdatedAt);
         Assert.Equal(HttpStatusCode.OK, (await _client.PutAsJsonAsync($"{Route}/{variant.Id}", Request("code/2", [large]))).StatusCode);
-        Assert.Equal(HttpStatusCode.NotFound, (await _client.GetAsync("/api/v1/admin/variants/by-barcode/chips-1")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await _client.GetAsync("/api/v1/variants/by-barcode/chips-1/manage")).StatusCode);
         SetRole(null);
         Assert.Equal(variant.Id, (await _client.GetFromJsonAsync<VariantLookupResponse>("/api/v1/variants/by-barcode?barcode=code%2F2"))!.Id);
         Assert.Equal(variant.Id, (await _client.GetFromJsonAsync<VariantLookupResponse>($"/api/v1/variants/{variant.Id}"))!.Id);
         Assert.Single((await _client.GetFromJsonAsync<PagedResponse<VariantLookupResponse>>($"/api/v1/products/{_productId}/variants"))!.Items);
         Assert.Single((await _client.GetFromJsonAsync<PagedResponse<VariantLookupResponse>>("/api/v1/variants?search=شيبسي"))!.Items);
         SetRole("staff");
-        foreach (var path in new[] { "/api/v1/staff/variants", $"/api/v1/staff/variants/{variant.Id}", "/api/v1/staff/variants/by-barcode?barcode=code%2F2", $"/api/v1/staff/products/{_productId}/variants" })
+        foreach (var path in new[] { "/api/v1/variants/manage", $"/api/v1/variants/{variant.Id}/manage", "/api/v1/variants/by-barcode/manage?barcode=code%2F2", $"/api/v1/products/{_productId}/variants/manage" })
             Assert.Equal(HttpStatusCode.OK, (await _client.GetAsync(path)).StatusCode);
         SetRole("admin");
         Assert.Equal(HttpStatusCode.OK, (await _client.PatchAsJsonAsync($"{Route}/{variant.Id}/status", new VariantStatusRequest(false))).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await _client.GetAsync($"/api/v1/variants/{variant.Id}")).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await _client.GetAsync("/api/v1/variants/by-barcode?barcode=code%2F2")).StatusCode);
-        Assert.Equal(HttpStatusCode.Conflict, (await _client.DeleteAsync($"/api/v1/admin/products/{_productId}/options/{option}/values/{large}")).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await _client.DeleteAsync($"/api/v1/products/{_productId}/options/{option}/values/{large}")).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await _client.PatchAsJsonAsync($"{Route}/{variant.Id}/status", new VariantStatusRequest(true))).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await _client.GetAsync($"/api/v1/variants/{variant.Id}")).StatusCode);
-        await _client.PatchAsJsonAsync($"/api/v1/admin/products/{_productId}/status", new ProductStatusRequest(false));
+        await _client.PatchAsJsonAsync($"/api/v1/products/{_productId}/status", new ProductStatusRequest(false));
         Assert.Equal(HttpStatusCode.NotFound, (await _client.GetAsync($"/api/v1/variants/{variant.Id}")).StatusCode);
-        Assert.Equal(HttpStatusCode.OK, (await _client.GetAsync($"/api/v1/staff/variants/{variant.Id}")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await _client.GetAsync($"/api/v1/variants/{variant.Id}/manage")).StatusCode);
     }
 
     [Fact]
     public async Task VariantReadsReturnSiblingChoicesAndNullableSelectionWithoutLeakingInactiveValues()
     {
         var (size, small, large) = await CreateOptionAsync();
-        var optionsRoute = $"/api/v1/admin/products/{_productId}/options";
+        var optionsRoute = $"/api/v1/products/{_productId}/options";
         var color = (await (await _client.PostAsJsonAsync(optionsRoute, new ProductOptionRequest("اللون", "Color")))
             .Content.ReadFromJsonAsync<ProductOptionResponse>())!;
         var red = (await (await _client.PostAsJsonAsync($"{optionsRoute}/{color.Id}/values", new ProductOptionValueRequest("أحمر", "Red")))
@@ -100,11 +100,11 @@ public sealed class VariantsEndpointsTests : IAsyncLifetime
         foreach (var audience in new[] { "admin", "staff", "public" })
         {
             SetRole(audience == "public" ? null : audience);
-            var prefix = audience == "public" ? "/api/v1" : $"/api/v1/{audience}";
-            foreach (var route in new[] { $"{prefix}/variants/{first.Id}", $"{prefix}/variants/by-barcode/{first.Barcode}",
-                $"{prefix}/variants/by-barcode?barcode={first.Barcode}", $"{prefix}/variants/{empty.Id}" })
+            var suffix = audience == "public" ? "" : "/manage";
+            foreach (var route in new[] { $"/api/v1/variants/{first.Id}{suffix}", $"/api/v1/variants/by-barcode/{first.Barcode}{suffix}",
+                $"/api/v1/variants/by-barcode{suffix}?barcode={first.Barcode}", $"/api/v1/variants/{empty.Id}{suffix}" })
                 Check(await _client.GetFromJsonAsync<JsonElement>(route));
-            foreach (var route in new[] { $"{prefix}/variants", $"{prefix}/products/{_productId}/variants" })
+            foreach (var route in new[] { $"/api/v1/variants{suffix}", $"/api/v1/products/{_productId}/variants{suffix}" })
             {
                 var page = await _client.GetFromJsonAsync<JsonElement>($"{route}?page=2&pageSize=1");
                 var item = Assert.Single(page.GetProperty("items").EnumerateArray());
@@ -132,7 +132,7 @@ public sealed class VariantsEndpointsTests : IAsyncLifetime
         }
         SetRole("admin");
         await _client.PutAsJsonAsync($"{optionsRoute}/{color.Id}", new ProductOptionRequest("لون المنتج", "Product color"));
-        var refreshed = (await _client.GetFromJsonAsync<ProductVariantResponse>($"/api/v1/admin/variants/{first.Id}"))!;
+        var refreshed = (await _client.GetFromJsonAsync<ProductVariantResponse>($"/api/v1/variants/{first.Id}/manage"))!;
         Assert.Equal("Product color", refreshed.Options.Single(option => option.Id == color.Id).NameEn);
     }
 
@@ -159,8 +159,8 @@ public sealed class VariantsEndpointsTests : IAsyncLifetime
             await db.SaveChangesAsync();
         });
         Assert.Equal(HttpStatusCode.BadRequest, (await _client.PostAsJsonAsync(Route, Request("foreign", [foreignValue]))).StatusCode);
-        Assert.Equal(HttpStatusCode.NotFound, (await _client.PutAsJsonAsync($"/api/v1/admin/products/{otherProduct}/variants/{variant.Id}", Request("unique", []))).StatusCode);
-        Assert.Equal(HttpStatusCode.NotFound, (await _client.PatchAsJsonAsync($"/api/v1/admin/products/{otherProduct}/variants/{variant.Id}/status", new VariantStatusRequest(false))).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await _client.PutAsJsonAsync($"/api/v1/products/{otherProduct}/variants/{variant.Id}", Request("unique", []))).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await _client.PatchAsJsonAsync($"/api/v1/products/{otherProduct}/variants/{variant.Id}/status", new VariantStatusRequest(false))).StatusCode);
         await _factory.InDatabaseAsync(async db =>
         {
             Assert.Equal(1, await db.ProductVariants.CountAsync());
@@ -205,7 +205,7 @@ public sealed class VariantsEndpointsTests : IAsyncLifetime
     [InlineData("productId=00000000-0000-0000-0000-000000000000")]
     public async Task InvalidQueriesAreRejectedForAllAudiences(string query)
     {
-        foreach (var path in new[] { "/api/v1/variants", "/api/v1/admin/variants", "/api/v1/staff/variants" })
+        foreach (var path in new[] { "/api/v1/variants", "/api/v1/variants/manage" })
             Assert.Equal(HttpStatusCode.BadRequest, (await _client.GetAsync($"{path}?{query}")).StatusCode);
     }
 
@@ -216,8 +216,11 @@ public sealed class VariantsEndpointsTests : IAsyncLifetime
     public async Task AllManagementRoutesRequireAdmin(string? role, HttpStatusCode expected)
     {
         SetRole(role); var id = Guid.NewGuid();
-        foreach (var path in new[] { "/api/v1/admin/variants", $"/api/v1/admin/variants/{id}", "/api/v1/admin/variants/by-barcode/test", "/api/v1/admin/variants/by-barcode?barcode=test", Route })
-            Assert.Equal(expected, (await _client.GetAsync(path)).StatusCode);
+        if (role != "staff")
+        {
+            foreach (var path in new[] { "/api/v1/variants/manage", $"/api/v1/variants/{id}/manage", "/api/v1/variants/by-barcode/test/manage", "/api/v1/variants/by-barcode/manage?barcode=test", $"{Route}/manage" })
+                Assert.Equal(expected, (await _client.GetAsync(path)).StatusCode);
+        }
         Assert.Equal(expected, (await _client.PostAsJsonAsync(Route, Request("test", []))).StatusCode);
         Assert.Equal(expected, (await _client.PutAsJsonAsync($"{Route}/{id}", Request("test", []))).StatusCode);
         Assert.Equal(expected, (await _client.PatchAsJsonAsync($"{Route}/{id}/status", new VariantStatusRequest(false))).StatusCode);
@@ -235,7 +238,7 @@ public sealed class VariantsEndpointsTests : IAsyncLifetime
     }
     private async Task<(Guid Option, Guid Small, Guid Large)> CreateOptionAsync()
     {
-        var route = $"/api/v1/admin/products/{_productId}/options";
+        var route = $"/api/v1/products/{_productId}/options";
         var option = (await (await _client.PostAsJsonAsync(route, new ProductOptionRequest("الحجم", "Size"))).Content.ReadFromJsonAsync<ProductOptionResponse>())!;
         var small = (await (await _client.PostAsJsonAsync($"{route}/{option.Id}/values", new ProductOptionValueRequest("صغير", "Small"))).Content.ReadFromJsonAsync<ProductOptionValueResponse>())!;
         var large = (await (await _client.PostAsJsonAsync($"{route}/{option.Id}/values", new ProductOptionValueRequest("كبير", "Large"))).Content.ReadFromJsonAsync<ProductOptionValueResponse>())!;

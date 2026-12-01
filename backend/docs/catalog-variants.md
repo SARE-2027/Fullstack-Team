@@ -1,14 +1,14 @@
 # Variants and barcode lookup
 
-Read bases are `/api/v1` (everyone, available variants only), `/api/v1/staff` (staff/admin, all variants), and `/api/v1/admin` (admin).
+Public reads live under `/api/v1/...` (everyone, available variants only) and operational reads append `/manage` (staff/admin, all variants). Writes use `/api/v1/products/{productId}/variants...` (admin).
 
 | Method | Relative route | Behavior |
 | --- | --- | --- |
-| GET | `/variants` | Search and paginated listing. |
-| GET | `/variants/{variantId}` | Read variant details. |
-| GET | `/variants/by-barcode/{barcode}` | Exact barcode lookup. |
-| GET | `/variants/by-barcode?barcode=...` | Exact lookup supporting arbitrary characters, including encoded slashes. |
-| GET | `/products/{productId}/variants` | Paginated variants for one product. |
+| GET | `/variants` (`/variants/manage`) | Search and paginated listing. |
+| GET | `/variants/{variantId}` (`/variants/{variantId}/manage`) | Read variant details. |
+| GET | `/variants/by-barcode/{barcode}` (`/variants/by-barcode/{barcode}/manage`) | Exact barcode lookup. |
+| GET | `/variants/by-barcode?barcode=...` (`/variants/by-barcode/manage?barcode=...`) | Exact lookup supporting arbitrary characters, including encoded slashes. |
+| GET | `/products/{productId}/variants` (`/products/{productId}/variants/manage`) | Paginated variants for one product. |
 | POST | `/products/{productId}/variants` | Admin: create a variant and its option associations. |
 | PUT | `/products/{productId}/variants/{variantId}` | Admin: replace fields and option associations atomically. |
 | PATCH | `/products/{productId}/variants/{variantId}/status` | Admin: activate/deactivate; body `{ "isActive": false }`. |

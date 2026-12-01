@@ -43,7 +43,7 @@ const session = await connection.invoke(
 
 ## التسجيل اليدوي من الأدمن
 
-`POST /api/v1/admin/carts` يتطلب JWT بدور `Admin`، باستخدام `Authorization: Bearer <admin-jwt>`.
+`POST /api/v1/carts` يتطلب JWT بدور `Admin`، باستخدام `Authorization: Bearer <admin-jwt>`.
 الطلب بدون تسجيل دخول يرجع `401`، وطلبات `Customer` أو `Staff` ترجع `403`.
 
 أرسل جسم JSON؛ `{}` كفاية. يمكن تحديد نسخة السوفتوير اختياريًا:
@@ -86,7 +86,13 @@ const session = await connection.invoke(
 التفاصيل وأسماء الأوامر والباراميترز والردود موجودة في [عقد الـCart Hub](cart-signalr.md).
 سيناريوهات تحديث الجلسة موضحة في [الجلسات والتحديثات الحية](session-realtime.md).
 
-## نطاق التغيير
+## إدارة أسطول العربات والتليمتري (HTTP)
 
-هذه الإضافة لتسجيل الكارت فقط، باستخدام الحقول الموجودة بدون migration.
-قائمة إدارة الكروت، وتجديد التوكن، وعمليات التفعيل والتعطيل للأدمن، وأحداث حالة الكارت والرفوف والداشبورد ليست ضمن هذه الإضافة.
+كل عمليات العربات تحت `/api/v1/carts`:
+
+- `POST /api/v1/carts`: تسجيل عربة جديدة يدويًا (`Admin`).
+- `GET /api/v1/carts`: عرض أسطول العربات مع فلاتر (`status`, `onlineOnly`, `lowBatteryOnly`, `hasOpenSession`, `search`).
+- `GET /api/v1/carts/{cartId}`: تفاصيل عربة واحدة.
+- `PATCH /api/v1/carts/{cartId}/status`: تغيير حالة العربة (`Active` / `Disabled` / `Maintenance`).
+- `GET /api/v1/carts/{cartId}/session`: الجلسة المفتوحة على العربة.
+- `PATCH /api/v1/carts/{cartId}/telemetry`: إرسال تليمتري العربة بهيدر `X-Cart-Token`.

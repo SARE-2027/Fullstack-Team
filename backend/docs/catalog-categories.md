@@ -1,18 +1,18 @@
 # Catalog categories API
 
-Admin base route: `/api/v1/admin/categories`.
+Base route: `/api/v1/categories`.
 
-The five admin endpoints require a valid JWT bearer token with the Identity `Admin` role. The existing lowercase `admin` development role is also accepted. Login and token issuance are available under `/api/auth` after the integration merge.
+The five management endpoints require a valid JWT bearer token with the Identity `Admin` role. The existing lowercase `admin` development role is also accepted. Login and token issuance are available under `/api/v1/auth`.
 
-Users and guests can read categories through `/api/v1/categories`, without an admin role or a token. These routes support GET only and return the category ID and both names. All categories are readable, including empty categories, since the category model has no visibility/status field. Administrative product counts are returned only by the admin routes.
+Users and guests can read categories through `GET /api/v1/categories` and `GET /api/v1/categories/{categoryId}`, without a token. All categories are readable, including empty categories, since the category model has no visibility/status field. Administrative product counts are returned by the `/manage` read routes.
 
-## Admin endpoints
+## Management endpoints
 
 | Method | Route | Success | Behavior |
 | --- | --- | --- | --- |
-| GET | `/` | `200` | Search, pagination, and product count per category. |
-| GET | `/{categoryId}` | `200` | Category details with product count. |
-| POST | `/` | `201` | Create a category; response includes a `Location` header. |
+| GET | `/manage` | `200` | Search, pagination, and product count per category. |
+| GET | `/{categoryId}/manage` | `200` | Category details with product count. |
+| POST | `/` | `201` | Create a category; response includes a `Location` header pointing to `/{categoryId}/manage`. |
 | PUT | `/{categoryId}` | `200` | Replace both category names. |
 | DELETE | `/{categoryId}` | `204` | Delete only when there are no products in the category. |
 
@@ -23,7 +23,7 @@ Users and guests can read categories through `/api/v1/categories`, without an ad
 | GET | `/api/v1/categories` | `200` | Search and pagination; category ID and both names. |
 | GET | `/api/v1/categories/{categoryId}` | `200` | Category ID and both names. |
 
-User requests use the same search and pagination parameters as admin requests. POST, PUT, and DELETE on user routes return `405`; management operations use the protected admin routes.
+User requests use the same search and pagination parameters as management requests. Unauthenticated POST, PUT, and DELETE return `401`; non-admin writes return `403`.
 
 `categoryId` is a GUID. An absent category returns `404`; an invalid GUID in the route does not match the endpoint and also returns `404`.
 
@@ -59,7 +59,7 @@ List query parameters:
 | `page` | `1` | Positive integer; offsets outside the supported integer range are rejected. |
 | `pageSize` | `20` | Integer from 1 to 100. |
 
-Example: `GET /api/v1/admin/categories?search=drinks&page=1&pageSize=20`.
+Example: `GET /api/v1/categories/manage?search=drinks&page=1&pageSize=20`.
 
 ```json
 {
@@ -96,7 +96,7 @@ dotnet run --project backend/SARE.Api --launch-profile http
 In Development, the initializer creates roles and the configured default admin. Log in using `DefaultAdmin:Email` and `DefaultAdmin:Password` from your local configuration:
 
 ```http
-POST /api/auth/login
+POST /api/v1/auth/login
 Content-Type: application/json
 
 { "email": "your-admin-email", "password": "your-local-admin-password" }

@@ -6,12 +6,12 @@
 
 | المسار | مين يستخدمه؟ | البيانات |
 |---|---|---|
-| `/api/v1/...` | الزائر والعميل والموظف والأدمن | قراءة عامة؛ المنتجات والفاريانتس المتاحة فقط |
-| `/api/v1/staff/...` | `staff` و`admin` | قراءة تشغيلية، تشمل المنتجات والفاريانتس غير المفعلة |
-| `/api/v1/admin/...` | `admin` | إدارة الكتالوج بالكامل |
+| `/api/v1/...` (GET عامة) | الزائر والعميل والموظف والأدمن | قراءة عامة؛ المنتجات والفاريانتس المتاحة فقط |
+| `/api/v1/.../manage` (GET) | `staff` و`admin` (والتصنيفات `admin`) | قراءة تشغيلية، تشمل المنتجات والفاريانتس غير المفعلة |
+| `POST / PUT / PATCH / DELETE` على `/api/v1/...` | `admin` | إدارة الكتالوج بالكامل |
 | `/api/v1/dashboard/...` | `staff` و`admin` | العدادات التشغيلية |
 
-السياسات المركزية هي `CatalogRead` و`CatalogManage`؛ يمكن توسيعها عند إضافة أدوار جديدة. بعد الدمج، تسجيل الدخول وإصدار التوكن موجودان تحت `/api/auth`، وأدوار Identity هي `Customer/Staff/Admin`؛ سياسات الكتالوج تقبل أيضًا الصيغة الصغيرة السابقة. خطوات تسجيل الدخول موضحة في [التصنيفات](catalog-categories.md).
+السياسات المركزية هي `CatalogRead` و`CatalogManage`؛ يمكن توسيعها عند إضافة أدوار جديدة. تسجيل الدخول وإصدار التوكن موجودان تحت `/api/v1/auth`، وأدوار Identity هي `Customer/Staff/Admin`؛ سياسات الكتالوج تقبل أيضًا الصيغة الصغيرة السابقة. خطوات تسجيل الدخول موضحة في [التصنيفات](catalog-categories.md).
 
 ## التصنيفات
 
@@ -19,10 +19,12 @@
 |---|---|
 | GET | `/categories` |
 | GET | `/categories/{categoryId}` |
-| GET, POST | `/admin/categories` |
-| GET, PUT, DELETE | `/admin/categories/{categoryId}` |
+| GET | `/categories/manage` |
+| GET | `/categories/{categoryId}/manage` |
+| POST | `/categories` |
+| PUT, DELETE | `/categories/{categoryId}` |
 
-القراءة العامة ترجع المعرف والاسمين. قراءة الأدمن تضيف عدد المنتجات. البحث والصفحات متاحان. حذف تصنيف فيه أي منتجات يرجع `409`؛ انقل المنتجات أولًا، حتى لو كانت غير مفعلة. [التفاصيل](catalog-categories.md).
+القراءة العامة ترجع المعرف والاسمين. قراءة الإدارة (`/manage`) تضيف عدد المنتجات. البحث والصفحات متاحان. حذف تصنيف فيه أي منتجات يرجع `409`؛ انقل المنتجات أولًا، حتى لو كانت غير مفعلة. [التفاصيل](catalog-categories.md).
 
 ## المنتجات
 
@@ -30,46 +32,50 @@
 |---|---|
 | GET | `/products` |
 | GET | `/products/{productId}` |
-| GET | `/staff/products` |
-| GET | `/staff/products/{productId}` |
-| GET, POST | `/admin/products` |
-| GET, PUT | `/admin/products/{productId}` |
-| PATCH | `/admin/products/{productId}/status` |
+| GET | `/products/manage` |
+| GET | `/products/{productId}/manage` |
+| POST | `/products` |
+| PUT | `/products/{productId}` |
+| PATCH | `/products/{productId}/status` |
 
-القوائم تدعم البحث بالاسم أو الباركود، فلتر التصنيف، الصفحات، والترتيب. قوائم الموظف والأدمن تضيف فلتر الحالة. قراءة المنتج تشمل خياراته وقيمه وفاريانتس حسب الصلاحية. المنتج يظهر للعامة إذا كان مفعلًا وعنده فاريانت مفعل واحد على الأقل. تعطيل المنتج يحافظ على سطور الفواتير. [التفاصيل](catalog-products.md).
+القوائم تدعم البحث بالاسم أو الباركود، فلتر التصنيف، الصفحات، والترتيب. قوائم الموظف والأدمن (`/manage`) تضيف فلتر الحالة. قراءة المنتج تشمل خياراته وقيمه وفاريانتس حسب الصلاحية. المنتج يظهر للعامة إذا كان مفعلًا وعنده فاريانت مفعل واحد على الأقل. تعطيل المنتج يحافظ على سطور الفواتير. [التفاصيل](catalog-products.md).
 
 ## الخيارات وقيمها
 
-Base: `/admin/products/{productId}/options`.
+Base: `/products/{productId}/options`.
 
 | Method | Relative endpoint |
 |---|---|
-| GET, POST | `/` |
-| GET, PUT, DELETE | `/{optionId}` |
-| GET, POST | `/{optionId}/values` |
-| GET, PUT, DELETE | `/{optionId}/values/{valueId}` |
+| GET | `/` (عام) — `/manage` (تشغيلي) |
+| GET | `/{optionId}` (عام) — `/{optionId}/manage` (تشغيلي) |
+| POST | `/` — `/with-values` |
+| PUT, DELETE | `/{optionId}` |
+| GET | `/{optionId}/values` (عام) — `/{optionId}/values/manage` (تشغيلي) |
+| GET | `/{optionId}/values/{valueId}` (عام) — `/{optionId}/values/{valueId}/manage` (تشغيلي) |
+| POST | `/{optionId}/values` |
+| PUT, DELETE | `/{optionId}/values/{valueId}` |
 
-نفس مسارات GET موجودة تحت `/staff/products/{productId}/options` و`/products/{productId}/options`. القراءة العامة تعرض الخيارات والقيم المستخدمة في فاريانتس متاحة. حذف خيار أو قيمة مستخدمة في أي فاريانت يرجع `409`، حتى لو الفاريانت غير مفعل. حذف الخيار غير المستخدم يحذف قيمه معه. [التفاصيل](catalog-options.md).
+القراءة العامة تعرض الخيارات والقيم المستخدمة في فاريانتس متاحة، وقراءة `/manage` (للموظف والأدمن) تشمل كل الخيارات والقيم. حذف خيار أو قيمة مستخدمة في أي فاريانت يرجع `409`، حتى لو الفاريانت غير مفعل. حذف الخيار غير المستخدم يحذف قيمه معه. [التفاصيل](catalog-options.md).
 
 ## الفاريانتس والباركود
 
-مسارات القراءة التالية موجودة للعامة، وتحت `/staff`، وتحت `/admin`:
+مسارات القراءة العامة تحت `/api/v1/...` ومسارات القراءة التشغيلية (`staff` و`admin`) تضيف `/manage`:
 
-| Method | Endpoint |
-|---|---|
-| GET | `/variants` |
-| GET | `/variants/{variantId}` |
-| GET | `/variants/by-barcode/{barcode}` |
-| GET | `/variants/by-barcode?barcode=...` |
-| GET | `/products/{productId}/variants` |
+| Method | Public endpoint | Managed endpoint |
+|---|---|---|
+| GET | `/variants` | `/variants/manage` |
+| GET | `/variants/{variantId}` | `/variants/{variantId}/manage` |
+| GET | `/variants/by-barcode/{barcode}` | `/variants/by-barcode/{barcode}/manage` |
+| GET | `/variants/by-barcode?barcode=...` | `/variants/by-barcode/manage?barcode=...` |
+| GET | `/products/{productId}/variants` | `/products/{productId}/variants/manage` |
 
 استخدم صيغة query للباركود لو يحتوي رموزًا مثل `/`، مع URL encoding.
 
-| Method | Admin endpoint |
+| Method | Write endpoint (Admin) |
 |---|---|
-| POST | `/admin/products/{productId}/variants` |
-| PUT | `/admin/products/{productId}/variants/{variantId}` |
-| PATCH | `/admin/products/{productId}/variants/{variantId}/status` |
+| POST | `/products/{productId}/variants` |
+| PUT | `/products/{productId}/variants/{variantId}` |
+| PATCH | `/products/{productId}/variants/{variantId}/status` |
 
 الباركود فريد على مستوى الكتالوج، حتى للفاريانتس غير المفعلة. السعر بوحدة القرش، والوزن بالجرام. اختيار قيم الخيارات يتم في طلب إنشاء/تعديل الفاريانت، بقيمة واحدة كحد أقصى لكل خيار، وكل القيم لازم تكون من نفس المنتج. القائمة الفارغة مسموحة. الربط يتحدث داخل نفس عملية الحفظ. لا توجد كتابة مستقلة لجدول الربط. [التفاصيل](catalog-variants.md).
 
@@ -77,8 +83,8 @@ Base: `/admin/products/{productId}/options`.
 
 | Method | Endpoint | الاستخدام |
 |---|---|---|
-| POST | `/admin/products/{productId}/image` | رفع/استبدال صورة، multipart field `file` |
-| DELETE | `/admin/products/{productId}/image` | إزالة الصورة |
+| POST | `/products/{productId}/image` | رفع/استبدال صورة، multipart field `file` |
+| DELETE | `/products/{productId}/image` | إزالة الصورة |
 | GET | `/product-images/{fileName}` | قراءة صورة محلية عامة |
 | GET | `/dashboard/products/summary` | ملخص المنتجات |
 | GET | `/dashboard/summary` | ملخص التصنيفات والمنتجات والفاريانتس والخيارات |

@@ -111,17 +111,17 @@ public sealed class PaymentEdgeCasesAndClaimTests : IAsyncLifetime
         Assert.Equal(p1.Payment.Id, lateResult.MatchedPaymentId);
 
         _client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", _factory.CreateToken(UserRoles.Admin, subject: _adminId.ToString()));
-        var sessionState = await _client.GetFromJsonAsync<CartSummaryResponse>($"/api/v1/admin/sessions/{session.SessionId}");
+        var sessionState = await _client.GetFromJsonAsync<CartSummaryResponse>($"/api/v1/sessions/{session.SessionId}");
         Assert.Equal("open", sessionState!.Status);
         Assert.Equal(BasketState.NeedsStaff, sessionState.BasketState);
         Assert.Equal("PAYMENT_NEEDS_REVIEW", sessionState.StaffRequestReason);
 
         // Admin views NeedsReview queue and resolves it
-        var needsReview = await _client.GetFromJsonAsync<List<PaymentTransactionResponse>>("/api/v1/admin/payments/needs-review");
+        var needsReview = await _client.GetFromJsonAsync<List<PaymentTransactionResponse>>("/api/v1/payments/needs-review");
         Assert.Contains(needsReview!, tx => tx.Id == p1.Payment.Id && tx.Status == PaymentStatus.NeedsReview);
 
         var resolveResp = await _client.PostAsJsonAsync(
-            $"/api/v1/admin/payments/{p1.Payment.Id}/resolve-review",
+            $"/api/v1/payments/{p1.Payment.Id}/resolve-review",
             new ResolveReviewPaymentRequest("Customer paid remaining 65 EGP at counter"));
         Assert.Equal(HttpStatusCode.OK, resolveResp.StatusCode);
         var resolved = await resolveResp.Content.ReadFromJsonAsync<PaymentTransactionResponse>();
@@ -165,7 +165,7 @@ public sealed class PaymentEdgeCasesAndClaimTests : IAsyncLifetime
         Assert.Equal("matched_settled", result!.Outcome);
 
         _client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", _factory.CreateToken(UserRoles.Admin));
-        var closed = await _client.GetFromJsonAsync<CartSummaryResponse>($"/api/v1/admin/sessions/{session.SessionId}");
+        var closed = await _client.GetFromJsonAsync<CartSummaryResponse>($"/api/v1/sessions/{session.SessionId}");
         Assert.Equal("closed", closed!.Status);
         Assert.Equal("paid", closed.CloseReason);
     }

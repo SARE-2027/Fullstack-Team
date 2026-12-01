@@ -6,7 +6,7 @@ SignalR endpoint: `/hubs/shelf`.
 ## 1. التجهيز والاتصال (Provisioning & Connection)
 
 1. يمكن تجهيز الرف بطريقتين:
-   - **يدويًا من الأدمن:** `POST /api/v1/admin/shelves` (يتطلب Admin JWT، يحمل `Cache-Control: no-store`).
+   - **يدويًا من الأدمن:** `POST /api/v1/shelves` (يتطلب Admin JWT، يحمل `Cache-Control: no-store`).
    - **عبر الـ Hub:** يفتح الأدمن التسجيل عبر `SetShelfRegistrationOpen(true)`، وينادي الرف `RegisterShelf(request)`، ثم يغلق الأدمن البوابة بـ `SetShelfRegistrationOpen(false)`. البوابة في ذاكرة السيرفر فقط ومغلقة افتراضيًا.
 2. يحفظ الرف `shelfId` و`hardwareToken` محليًا (التوكن الأصلي يظهر مرة واحدة عند الإنشاء فقط).
 3. عند كل تشغيل أو إعادة اتصال، ينادي الرف `JoinShelfGroup(shelfId, hardwareToken)` فيرجع له السيرفر `ShelfSummaryResponse` شاملًا **`lastMovementSequence`** و**`nextSequence`** ليكمل التسلسل دون فجوات (`SEQUENCE_GAP`) حتى بعد انقطاع الكهرباء أو إعادة التشغيل.
@@ -63,15 +63,15 @@ SignalR endpoint: `/hubs/shelf`.
 
 | Endpoint | Auth | الغرض |
 | --- | --- | --- |
-| `POST /api/v1/admin/shelves` | `Admin` | تسجيل رف يدويًا (`Cache-Control: no-store`) |
-| `PUT /api/v1/admin/shelves/{shelfId}/variant` | `Admin` | ربط/تغيير المنتج وحد التنبيه واسم الرف (يغلق حركات المنتج السابق المفتوحة) |
-| `GET /api/v1/admin/shelves` | `Admin`, `Staff` | عرض صفحة رفوف (`?page=&pageSize=&status=&lowStockOnly=&onlineOnly=&search=`) بصيغة `PagedResponse<ShelfSummaryResponse>` |
-| `GET /api/v1/admin/shelves/{shelfId}` | `Admin`, `Staff` | عرض تفاصيل رف واحد وحالته ومخزونه |
-| `PATCH /api/v1/admin/shelves/{shelfId}/status` | `Admin`, `Staff` | تغيير الحالة (`Active` / `Disabled` / `Restocking`) |
-| `POST /api/v1/admin/shelves/{shelfId}/reconcile` | `Admin`, `Staff` | إعادة معايرة المخزون وإغلاق الشذوذ (`?includeOverduePickups=true` لإغلاق المتأخرة) |
-| `POST /api/v1/admin/shelves/{shelfId}/movements/{movementId}/resolve` | `Admin`, `Staff` | إغلاق حركة `Pending` متأخرة أو `RequiresAttention` يدويًا |
-| `GET /api/v1/admin/shelves/{shelfId}/movements` | `Admin`, `Staff` | سجل حركات الرف (`?pendingOnly=true` / `?overdueOnly=true` / `?limit=100`) |
-| `PATCH /api/shelves/{shelfId}/telemetry` | `X-Shelf-Token` | بديل HTTP للتليمتري (محمي بـ Rate Limiter عبر `Shelf:TelemetryRateLimitPerMinute`) |
+| `POST /api/v1/shelves` | `Admin` | تسجيل رف يدويًا (`Cache-Control: no-store`) |
+| `PUT /api/v1/shelves/{shelfId}/variant` | `Admin` | ربط/تغيير المنتج وحد التنبيه واسم الرف (يغلق حركات المنتج السابق المفتوحة) |
+| `GET /api/v1/shelves` | `Admin`, `Staff` | عرض صفحة رفوف (`?page=&pageSize=&status=&lowStockOnly=&onlineOnly=&search=`) بصيغة `PagedResponse<ShelfSummaryResponse>` |
+| `GET /api/v1/shelves/{shelfId}` | `Admin`, `Staff` | عرض تفاصيل رف واحد وحالته ومخزونه |
+| `PATCH /api/v1/shelves/{shelfId}/status` | `Admin`, `Staff` | تغيير الحالة (`Active` / `Disabled` / `Restocking`) |
+| `POST /api/v1/shelves/{shelfId}/reconcile` | `Admin`, `Staff` | إعادة معايرة المخزون وإغلاق الشذوذ (`?includeOverduePickups=true` لإغلاق المتأخرة) |
+| `POST /api/v1/shelves/{shelfId}/movements/{movementId}/resolve` | `Admin`, `Staff` | إغلاق حركة `Pending` متأخرة أو `RequiresAttention` يدويًا |
+| `GET /api/v1/shelves/{shelfId}/movements` | `Admin`, `Staff` | سجل حركات الرف (`?pendingOnly=true` / `?overdueOnly=true` / `?limit=100`) |
+| `PATCH /api/v1/shelves/{shelfId}/telemetry` | `X-Shelf-Token` | بديل HTTP للتليمتري (محمي بـ Rate Limiter عبر `Shelf:TelemetryRateLimitPerMinute`) |
 | `GET /api/v1/dashboard/shelves/summary` | `Admin`, `Staff` | إحصائيات الرفوف والمخزون والتنبيهات للداشبورد |
 
 ## 6. ترقية قاعدة البيانات (PostgreSQL)

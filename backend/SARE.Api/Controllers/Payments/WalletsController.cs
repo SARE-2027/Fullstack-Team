@@ -6,16 +6,16 @@ using SARE.Application.Common.Interfaces;
 using SARE.Application.Common.Interfaces.Payments;
 using SARE.Application.DTOs.Payments;
 
-namespace SARE.Api.Controllers;
+namespace SARE.Api.Controllers.Payments;
 
 [ApiController]
-[Route("api/v1")]
+[Route("api/v1/wallets")]
 public sealed class WalletsController(
     IWalletService walletService,
     IPaymentService paymentService,
     ICurrentUserService currentUser) : ControllerBase
 {
-    [HttpGet("wallets/me")]
+    [HttpGet("me")]
     [Authorize]
     public async Task<ActionResult<WalletResponse>> GetMyWallet([FromQuery] int limit = 25, CancellationToken ct = default)
     {
@@ -23,7 +23,7 @@ public sealed class WalletsController(
         return Ok(await walletService.GetWalletAsync(userId, limit, ct));
     }
 
-    [HttpPost("wallets/me/topup")]
+    [HttpPost("me/topup")]
     [Authorize]
     public async Task<ActionResult<PaymentTransactionResponse>> TopUpMyWallet(
         [FromBody] WalletTopUpRequest request,
@@ -33,7 +33,7 @@ public sealed class WalletsController(
         return Ok(await paymentService.InitiateWalletTopUpAsync(userId, request, ct));
     }
 
-    [HttpGet("admin/wallets/{userId:guid}")]
+    [HttpGet("{userId:guid}")]
     [Authorize(Policy = AuthorizationPolicies.CatalogRead)]
     public async Task<ActionResult<WalletResponse>> GetUserWallet(
         Guid userId,
@@ -41,7 +41,7 @@ public sealed class WalletsController(
         CancellationToken ct = default) =>
         Ok(await walletService.GetWalletAsync(userId, limit, ct));
 
-    [HttpPost("admin/wallets/{userId:guid}/topup")]
+    [HttpPost("{userId:guid}/topup")]
     [Authorize(Policy = AuthorizationPolicies.CatalogRead)]
     public async Task<ActionResult<WalletResponse>> AdminCashTopUp(
         Guid userId,

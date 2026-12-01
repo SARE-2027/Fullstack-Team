@@ -1,22 +1,22 @@
 # Product options and values
 
-Admin base: `/api/v1/admin/products/{productId}/options`.
+Base: `/api/v1/products/{productId}/options`.
 
 | Method | Relative route | Operation |
 | --- | --- | --- |
-| GET | `/` | List options with their values. |
-| GET | `/{optionId}` | Read an option. |
+| GET | `/` (public) / `/manage` (staff/admin) | List options with their values. |
+| GET | `/{optionId}` (public) / `/{optionId}/manage` (staff/admin) | Read an option. |
 | POST | `/` | Create with `{ "nameAr": "الحجم", "nameEn": "Size" }`. |
 | POST | `/with-values` | Create an option and one or more values in one atomic request. |
 | PUT | `/{optionId}` | Replace both names. |
 | DELETE | `/{optionId}` | Delete an unused option and its values. |
-| GET | `/{optionId}/values` | List values. |
-| GET | `/{optionId}/values/{valueId}` | Read a value. |
+| GET | `/{optionId}/values` (public) / `/{optionId}/values/manage` (staff/admin) | List values. |
+| GET | `/{optionId}/values/{valueId}` (public) / `/{optionId}/values/{valueId}/manage` (staff/admin) | Read a value. |
 | POST | `/{optionId}/values` | Create with `{ "valueAr": "صغير", "valueEn": "Small" }`. |
 | PUT | `/{optionId}/values/{valueId}` | Replace both values. |
 | DELETE | `/{optionId}/values/{valueId}` | Delete an unused value. |
 
-The four GET routes also exist under `/api/v1/staff/products/{productId}/options` for staff/admin, and `/api/v1/products/{productId}/options` for everyone. Public reads expose options/values used by active variants of an available product. Staff reads include all options/values. All writes require the `CatalogManage` policy (admin).
+Public reads expose options/values used by active variants of an available product. Managed reads (`/manage`) require `CatalogRead` (staff/admin) and include all options/values. All writes require the `CatalogManage` policy (admin).
 
 Product lists/details already include options and their values. Variant reads include the same permitted choices with `selectedValueId` per option, so opening a variant directly does not require a separate options request. These focused GET routes remain available for refreshing option editors. Variant associations are updated through variant POST/PUT with `optionValueIds`.
 
@@ -24,7 +24,7 @@ Names/values are trimmed, required in both languages, and limited to 100 charact
 
 ## Create an option with values
 
-`POST /api/v1/admin/products/{productId}/options/with-values` requires an admin token:
+`POST /api/v1/products/{productId}/options/with-values` requires an admin token:
 
 ```json
 {

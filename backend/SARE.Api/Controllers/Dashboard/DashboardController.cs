@@ -7,19 +7,24 @@ using SARE.Application.DTOs.Catalog;
 using SARE.Application.DTOs.Shelves;
 using SARE.Application.Services;
 
-namespace SARE.Api.Controllers.Staff;
+namespace SARE.Api.Controllers.Dashboard;
 
 [ApiController]
 [Route("api/v1/dashboard")]
 [Authorize(Policy = AuthorizationPolicies.CatalogRead)]
 public sealed class DashboardController(
     CatalogDashboardService service,
+    ProductService products,
     IShelfService shelves,
     ICartService carts) : ControllerBase
 {
     [HttpGet("summary")]
     public async Task<ActionResult<CatalogDashboardResponse>> GetSummary(CancellationToken cancellationToken) =>
         Ok(await service.GetSummaryAsync(cancellationToken));
+
+    [HttpGet("products/summary")]
+    public async Task<ActionResult<ProductDashboardResponse>> GetProductsSummary(CancellationToken cancellationToken) =>
+        Ok(await products.GetDashboardAsync(cancellationToken));
 
     [HttpGet("shelves/summary")]
     public async Task<ActionResult<ShelfDashboardSummaryResponse>> GetShelvesSummary(CancellationToken cancellationToken) =>
