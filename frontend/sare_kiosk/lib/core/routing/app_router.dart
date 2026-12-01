@@ -102,6 +102,19 @@ GoRouter buildAppRouter({
       ),
       GoRoute(
         path: AppRoutes.receipt,
+        redirect: (context, state) {
+          final extra = state.extra;
+          if (extra is Map<String, dynamic>) {
+            final sid = (extra['sessionId'] ?? '').toString().trim();
+            final hash = (extra['receiptHash'] ?? '').toString().trim();
+            if (sid.isNotEmpty || hash.isNotEmpty) return null;
+          }
+          final qp = state.uri.queryParameters;
+          final qpSid = (qp['sessionId'] ?? '').trim();
+          final qpHash = (qp['receiptHash'] ?? '').trim();
+          if (qpSid.isNotEmpty || qpHash.isNotEmpty) return null;
+          return AppRoutes.welcome;
+        },
         pageBuilder: (context, state) {
           final isDark = context.watch<ThemeCubit>().state.isDark;
           final extra = state.extra;

@@ -314,4 +314,82 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String get resumeTimer => 'استئناف العد';
+
+  @override
+  String get removalPendingBadge => 'بانتظار الإخراج';
+
+  @override
+  String get removalRequestedBanner =>
+      'تم تسجيل طلب الحذف — أخرج المنتج من السلة لتأكيد الإزالة';
+
+  @override
+  String get cancelRemoval => 'الإبقاء على المنتج';
+
+  @override
+  String get basketNeedsStaffTitle => 'بانتظار مراجعة الموظف';
+
+  @override
+  String get basketNeedsStaffSubtitle =>
+      'يرجى الانتظار قليلًا لحين قيام موظف المتجر بمراجعة السلة.';
+
+  @override
+  String get basketAuditingTitle => 'جارٍ جرد السلة حاليًّا';
+
+  @override
+  String get pendingExitTitle => 'تأكيد المنتج المُخرج';
+
+  @override
+  String pendingExitSubtitle(String weight) {
+    return 'اختر المنتج الذي تم إخراجه من السلة ($weight جم):';
+  }
+
+  @override
+  String get askStaffInstead => 'استدعاء الموظف';
+
+  @override
+  String get resolvePendingFirst =>
+      'يرجى حسم الملاحظات المعلقة في السلة قبل الدفع';
+
+  @override
+  String get paymentPendingTitle => 'بانتظار تأكيد السداد';
+
+  @override
+  String get paymentReferenceCode => 'الرمز المرجعي';
+
+  @override
+  String get submitTransferProof => 'تأكيد بيانات التحويل';
+
+  @override
+  String get senderIdentifierLabel => 'رقم المرسل أو الحساب';
+
+  @override
+  String get senderReferenceLabel => 'رقم العملية المرجعي';
+
+  @override
+  String get cancelPayment => 'إلغاء الدفع';
+
+  @override
+  String get simulateMockSuccess => 'محاكاة نجاح الدفع (تجربة)';
+
+  @override
+  String get simulateMockFail => 'محاكاة فشل الدفع (تجربة)';
+
+  @override
+  String get claimOnMobileButton => 'الدفع عبر الهاتف';
+
+  @override
+  String get claimOnMobileTitle => 'استلام الجلسة عبر تطبيق SARE';
+
+  @override
+  String get claimOnMobileSubtitle =>
+      'امسح رمز الاستجابة السريعة أو أدخل الرمز في تطبيق الهاتف';
+
+  @override
+  String get attachMemberButton => 'ربط بطاقة العضوية';
+
+  @override
+  String get checkoutLoadError => 'تعذر تحميل الجلسة لإتمام الدفع';
+
+  @override
+  String get backToCart => 'العودة للسلة';
 }
