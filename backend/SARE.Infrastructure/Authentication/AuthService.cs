@@ -7,6 +7,7 @@ using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Tokens;
 using SARE.Application.Common.Exceptions;
 using SARE.Application.Common.Interfaces;
+using SARE.Application.Common.Security;
 using SARE.Application.DTOs.Auth;
 using SARE.Domain.Users;
 using SARE.Infrastructure.Persistence;
@@ -18,21 +19,27 @@ public sealed class AuthService(
     RoleManager<Role> roleManager,
     IJwtTokenGenerator tokenGenerator,
     AppDbContext dbContext,
-    IOptions<JwtOptions> jwtOptions) : IAuthService
+    IOptions<JwtOptions> jwtOptions,
+    TimeProvider? timeProvider = null) : IAuthService
 {
     private readonly JwtOptions _jwtOptions = jwtOptions.Value;
 
+    private DateTime UtcNow() => (timeProvider ?? TimeProvider.System).GetUtcNow().UtcDateTime;
+
     public async Task<AuthResponse> RegisterAsync(RegisterRequest request, CancellationToken cancellationToken = default)
     {
-        var existingUser = await userManager.FindByEmailAsync(request.Email);
+        var normalizedEmail = request.Email.Trim().ToLowerInvariant();
+        var trimmedNfc = string.IsNullOrWhiteSpace(request.NfcUid) ? null : request.NfcUid.Trim();
+
+        var existingUser = await userManager.FindByEmailAsync(normalizedEmail);
         if (existingUser != null)
         {
             throw new AuthException("User with this email already exists.");
         }
 
-        if (!string.IsNullOrWhiteSpace(request.NfcUid))
+        if (trimmedNfc is not null)
         {
-            var nfcTaken = await dbContext.Users.AnyAsync(u => u.NfcUid == request.NfcUid, cancellationToken);
+            var nfcTaken = await dbContext.Users.AnyAsync(u => u.NfcUid == trimmedNfc, cancellationToken);
             if (nfcTaken)
             {
                 throw new AuthException("User with this NFC UID already exists.");
@@ -43,11 +50,11 @@ public sealed class AuthService(
         {
             Id = Guid.NewGuid(),
             Name = request.Name.Trim(),
-            Email = request.Email.Trim().ToLowerInvariant(),
-            UserName = request.Email.Trim().ToLowerInvariant(),
-            NfcUid = string.IsNullOrWhiteSpace(request.NfcUid) ? null : request.NfcUid.Trim(),
+            Email = normalizedEmail,
+            UserName = normalizedEmail,
+            NfcUid = trimmedNfc,
             IsActive = true,
-            CreatedAt = DateTime.UtcNow
+            CreatedAt = UtcNow()
         };
 
         var result = await userManager.CreateAsync(user, request.Password);
@@ -59,7 +66,13 @@ public sealed class AuthService(
 
         if (await roleManager.RoleExistsAsync(UserRoles.Customer))
         {
-            await userManager.AddToRoleAsync(user, UserRoles.Customer);
+            var roleResult = await userManager.AddToRoleAsync(user, UserRoles.Customer);
+            if (!roleResult.Succeeded)
+            {
+                await userManager.DeleteAsync(user);
+                var errors = string.Join(", ", roleResult.Errors.Select(e => e.Description));
+                throw new AuthException($"Registration failed while assigning role: {errors}");
+            }
         }
 
         var roles = await userManager.GetRolesAsync(user);
@@ -74,12 +87,19 @@ public sealed class AuthService(
             throw new AuthException("Invalid credentials.");
         }
 
+        if (await userManager.IsLockedOutAsync(user))
+        {
+            throw new AuthException("Account is temporarily locked due to multiple failed login attempts. Try again later.");
+        }
+
         var isPasswordValid = await userManager.CheckPasswordAsync(user, request.Password);
         if (!isPasswordValid)
         {
+            await userManager.AccessFailedAsync(user);
             throw new AuthException("Invalid credentials.");
         }
 
+        await userManager.ResetAccessFailedCountAsync(user);
         var roles = await userManager.GetRolesAsync(user);
         return await CreateAuthResponseAsync(user, roles, cancellationToken);
     }
@@ -93,7 +113,19 @@ public sealed class AuthService(
             throw new AuthException("Invalid NFC credentials or user is inactive.");
         }
 
+        if (await userManager.IsLockedOutAsync(user))
+        {
+            throw new AuthException("Account is temporarily locked.");
+        }
+
         var roles = await userManager.GetRolesAsync(user);
+        if (roles.Any(r =>
+                string.Equals(r, UserRoles.Admin, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(r, UserRoles.Staff, StringComparison.OrdinalIgnoreCase)))
+        {
+            throw new AuthException("NFC login is not permitted for staff or administrator accounts.");
+        }
+
         return await CreateAuthResponseAsync(user, roles, cancellationToken);
     }
 
@@ -107,20 +139,28 @@ public sealed class AuthService(
             throw new AuthException("Invalid access token.");
         }
 
-        var storedRefreshToken = await dbContext.RefreshTokens
-            .FirstOrDefaultAsync(t => t.Token == request.RefreshToken && t.UserId == userId, cancellationToken);
-
-        if (storedRefreshToken == null || !storedRefreshToken.IsActive)
-        {
-            throw new AuthException("Invalid or expired refresh token.");
-        }
-
-        storedRefreshToken.RevokedAtUtc = DateTime.UtcNow;
-
         var user = await userManager.FindByIdAsync(userId.ToString());
         if (user == null || !user.IsActive)
         {
             throw new AuthException("User no longer exists or is inactive.");
+        }
+
+        var now = UtcNow();
+        var tokenHash = TokenHasher.HashToken(request.RefreshToken);
+
+        // Atomic conditional revoke prevents concurrent refresh races from issuing duplicate token pairs.
+        var revokedRows = await dbContext.RefreshTokens
+            .Where(t => t.Token == tokenHash
+                && t.UserId == userId
+                && t.RevokedAtUtc == null
+                && t.ExpiresAtUtc > now)
+            .ExecuteUpdateAsync(
+                setters => setters.SetProperty(t => t.RevokedAtUtc, now),
+                cancellationToken);
+
+        if (revokedRows == 0)
+        {
+            throw new AuthException("Invalid or expired refresh token.");
         }
 
         var roles = await userManager.GetRolesAsync(user);
@@ -129,13 +169,17 @@ public sealed class AuthService(
 
     public async Task RevokeTokenAsync(Guid userId, string refreshToken, CancellationToken cancellationToken = default)
     {
-        var token = await dbContext.RefreshTokens
-            .FirstOrDefaultAsync(t => t.Token == refreshToken && t.UserId == userId, cancellationToken);
-        if (token != null && !token.IsRevoked)
-        {
-            token.RevokedAtUtc = DateTime.UtcNow;
-            await dbContext.SaveChangesAsync(cancellationToken);
-        }
+        if (string.IsNullOrWhiteSpace(refreshToken))
+            return;
+
+        var now = UtcNow();
+        var tokenHash = TokenHasher.HashToken(refreshToken);
+
+        await dbContext.RefreshTokens
+            .Where(t => t.Token == tokenHash && t.UserId == userId && t.RevokedAtUtc == null)
+            .ExecuteUpdateAsync(
+                setters => setters.SetProperty(t => t.RevokedAtUtc, now),
+                cancellationToken);
     }
 
     public async Task<UserDto> GetCurrentUserAsync(Guid userId, CancellationToken cancellationToken = default)
@@ -170,9 +214,9 @@ public sealed class AuthService(
         {
             Id = Guid.NewGuid(),
             UserId = user.Id,
-            Token = refreshTokenString,
+            Token = TokenHasher.HashToken(refreshTokenString),
             ExpiresAtUtc = refreshExpiresAtUtc,
-            CreatedAtUtc = DateTime.UtcNow
+            CreatedAtUtc = UtcNow()
         };
 
         dbContext.RefreshTokens.Add(refreshTokenEntity);
@@ -202,7 +246,16 @@ public sealed class AuthService(
         };
 
         var tokenHandler = new JwtSecurityTokenHandler();
-        var principal = tokenHandler.ValidateToken(token, tokenValidationParameters, out var securityToken);
+        ClaimsPrincipal principal;
+        SecurityToken securityToken;
+        try
+        {
+            principal = tokenHandler.ValidateToken(token, tokenValidationParameters, out securityToken);
+        }
+        catch (Exception ex) when (ex is SecurityTokenException or ArgumentException)
+        {
+            throw new AuthException("Invalid access token.");
+        }
 
         if (securityToken is not JwtSecurityToken jwtSecurityToken ||
             !jwtSecurityToken.Header.Alg.Equals(SecurityAlgorithms.HmacSha256, StringComparison.InvariantCultureIgnoreCase))

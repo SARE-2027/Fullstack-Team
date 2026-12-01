@@ -25,13 +25,14 @@ All authentication endpoints live under `/api/v1/auth` in `AuthController`. SARE
   - Assigns the `Customer` role automatically and sets `isActive = true`.
 - **`POST /api/v1/auth/login`**:
   - Rejects unknown emails, inactive users (`isActive == false`), and wrong passwords with `401 Unauthorized` (`"Invalid credentials."`).
+  - Tracks failed password attempts via ASP.NET Core Identity lockout: **5 consecutive failures lock the account for 5 minutes** (`401 Unauthorized`), and a valid login resets the failure counter.
 - **`POST /api/v1/auth/login-nfc`**:
-  - `nfcUid`: required, trimmed, max 64 characters. Rejects unknown NFC UIDs or inactive users with `401 Unauthorized`.
+  - `nfcUid`: required, trimmed, max 64 characters. Rejects unknown NFC UIDs, inactive users, and locked-out accounts with `401 Unauthorized`.
+  - **Restricted to `Customer` accounts:** `Staff` and `Admin` accounts cannot log in via NFC alone (`401 Unauthorized`).
 - **`POST /api/v1/auth/refresh`**:
-  - Validates the signing key, issuer, and audience of `accessToken` while ignoring expiration (`ValidateLifetime = false`).
-  - Requires `refreshToken` to exist, belong to the token's user ID, and be active (unrevoked and unexpired).
-  - Immediately revokes the submitted refresh token (single-use rotation), verifies the user is still active, and issues a new token pair.
-  - Replaying an already-used refresh token returns `401 Unauthorized`.
+  - Validates the signing key, issuer, and audience of `accessToken` while ignoring expiration (`ValidateLifetime = false`). Malformed or invalid-signature access tokens return `401 Unauthorized`.
+  - Refresh tokens are persisted as **SHA-256 hashes** only (never plaintext) and consumed via an **atomic conditional SQL update** (`revoked_at_utc IS NULL AND expires_at_utc > now`) so concurrent refresh races can succeed at most once.
+  - Verifies the user still exists and is active, then issues a new token pair. Replaying an already-used refresh token returns `401 Unauthorized`.
 - **`POST /api/v1/auth/revoke`**:
   - Request body is a raw JSON string (`"<refresh-token>"`).
   - Only revokes tokens owned by the authenticated user (`userId` from JWT); attempting to revoke another user's token or an already-revoked token is a no-op returning `204 No Content`.

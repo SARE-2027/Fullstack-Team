@@ -9,13 +9,14 @@ using SARE.Domain.Users;
 
 namespace SARE.Infrastructure.Authentication;
 
-public sealed class JwtTokenGenerator(IOptions<JwtOptions> options) : IJwtTokenGenerator
+public sealed class JwtTokenGenerator(IOptions<JwtOptions> options, TimeProvider? timeProvider = null) : IJwtTokenGenerator
 {
     private readonly JwtOptions _jwtOptions = options.Value;
+    private DateTime UtcNow() => (timeProvider ?? TimeProvider.System).GetUtcNow().UtcDateTime;
 
     public (string Token, DateTime ExpiresAtUtc) GenerateAccessToken(User user, IEnumerable<string> roles)
     {
-        var expiresAtUtc = DateTime.UtcNow.AddMinutes(_jwtOptions.ExpiryMinutes);
+        var expiresAtUtc = UtcNow().AddMinutes(_jwtOptions.ExpiryMinutes);
         var securityKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(_jwtOptions.SecretKey));
         var credentials = new SigningCredentials(securityKey, SecurityAlgorithms.HmacSha256);
 
@@ -57,7 +58,7 @@ public sealed class JwtTokenGenerator(IOptions<JwtOptions> options) : IJwtTokenG
             .Replace("/", "_")
             .TrimEnd('=');
 
-        var expiresAtUtc = DateTime.UtcNow.AddDays(_jwtOptions.RefreshTokenExpiryDays);
+        var expiresAtUtc = UtcNow().AddDays(_jwtOptions.RefreshTokenExpiryDays);
         return (token, expiresAtUtc);
     }
 }
