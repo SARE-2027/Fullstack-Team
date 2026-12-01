@@ -16,7 +16,7 @@ public static class ApplicationBuilderExtensions
             app.UseSwaggerUI();
         }
 
-        app.UseCors("AllowAll");
+        app.UseCors("ConfiguredCors");
 
         app.UseAuthentication();
         app.UseAuthorization();
@@ -27,7 +27,22 @@ public static class ApplicationBuilderExtensions
         app.MapHub<ShelfHub>("/hubs/shelf");
 
         app.MapGet("/", () => "SARE API is running!");
-        app.MapGet("/health", () => Results.Ok(new { status = "healthy" }));
+        app.MapGet("/health", async (AppDbContext db, CancellationToken ct) =>
+        {
+            try
+            {
+                if (await db.Database.CanConnectAsync(ct))
+                    return Results.Ok(new { status = "healthy", database = "connected" });
+            }
+            catch
+            {
+                // Fall through to 503 unhealthy response.
+            }
+
+            return Results.Json(
+                new { status = "unhealthy", database = "unreachable" },
+                statusCode: StatusCodes.Status503ServiceUnavailable);
+        }).AllowAnonymous();
 
         return app;
     }

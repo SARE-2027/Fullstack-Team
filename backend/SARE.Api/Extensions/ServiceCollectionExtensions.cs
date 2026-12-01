@@ -17,8 +17,18 @@ namespace SARE.Api.Extensions;
 
 public static class ServiceCollectionExtensions
 {
-    public static IServiceCollection AddApiServices(this IServiceCollection services, IConfiguration configuration)
+    private const string DefaultDevJwtSecret = "sare_super_secret_jwt_key_which_should_be_long_and_secure_2026!";
+    private const string DefaultDevTransferSecret = "sare_dev_transfer_inbox_secret_2026!";
+
+    public static IServiceCollection AddApiServices(
+        this IServiceCollection services,
+        IConfiguration configuration,
+        IHostEnvironment environment)
     {
+        if (environment.IsProduction())
+        {
+            ValidateProductionSecrets(configuration);
+        }
         services.AddHttpContextAccessor();
         services.AddScoped<ICurrentUserService, CurrentUserService>();
         services.AddScoped<CartNotificationService>();
@@ -72,6 +82,24 @@ public static class ServiceCollectionExtensions
                         AutoReplenishment = true
                     });
             });
+            options.AddPolicy("AuthRateLimit", httpContext =>
+            {
+                var limit = httpContext.RequestServices.GetRequiredService<IConfiguration>()
+                    .GetValue<int?>("Auth:RateLimitPerMinute") ?? 20;
+                if (limit <= 0)
+                    return RateLimitPartition.GetNoLimiter("disabled");
+
+                var remoteIp = httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+                return RateLimitPartition.GetFixedWindowLimiter(
+                    partitionKey: remoteIp,
+                    factory: _ => new FixedWindowRateLimiterOptions
+                    {
+                        PermitLimit = limit,
+                        Window = TimeSpan.FromMinutes(1),
+                        QueueLimit = 0,
+                        AutoReplenishment = true
+                    });
+            });
         });
 
         services.AddControllers();
@@ -81,14 +109,30 @@ public static class ServiceCollectionExtensions
             .AddHubOptions<SARE.Api.Hubs.CartHub>(options => options.MaximumReceiveMessageSize = 256 * 1024)
             .AddHubOptions<SARE.Api.Hubs.ShelfHub>(options => options.MaximumReceiveMessageSize = 256 * 1024);
 
+        var allowedOrigins = configuration.GetSection("Cors:AllowedOrigins").Get<string[]>()?
+            .Where(origin => !string.IsNullOrWhiteSpace(origin))
+            .Select(origin => origin.Trim().TrimEnd('/'))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToArray() ?? [];
+
         services.AddCors(options =>
         {
-            options.AddPolicy("AllowAll", policy =>
+            options.AddPolicy("ConfiguredCors", policy =>
             {
-                policy.SetIsOriginAllowed(_ => true)
-                      .AllowAnyMethod()
-                      .AllowAnyHeader()
-                      .AllowCredentials();
+                if (allowedOrigins.Length > 0)
+                {
+                    policy.WithOrigins(allowedOrigins)
+                          .AllowAnyMethod()
+                          .AllowAnyHeader()
+                          .AllowCredentials();
+                }
+                else if (!environment.IsProduction())
+                {
+                    policy.SetIsOriginAllowed(_ => true)
+                          .AllowAnyMethod()
+                          .AllowAnyHeader()
+                          .AllowCredentials();
+                }
             });
         });
 
@@ -96,6 +140,25 @@ public static class ServiceCollectionExtensions
         services.AddSwaggerDocumentation();
 
         return services;
+    }
+
+    private static void ValidateProductionSecrets(IConfiguration configuration)
+    {
+        var jwtSecret = configuration["Jwt:SecretKey"];
+        if (string.IsNullOrWhiteSpace(jwtSecret)
+            || jwtSecret.Length < 32
+            || string.Equals(jwtSecret, DefaultDevJwtSecret, StringComparison.Ordinal))
+        {
+            throw new InvalidOperationException(
+                "Production requires a unique Jwt:SecretKey of at least 32 characters (do not use the default development secret).");
+        }
+
+        var transferSecret = configuration["Payments:TransferInboxSecret"];
+        if (string.Equals(transferSecret, DefaultDevTransferSecret, StringComparison.Ordinal))
+        {
+            throw new InvalidOperationException(
+                "Production must override Payments:TransferInboxSecret (do not use the default development secret).");
+        }
     }
 
     private static IServiceCollection AddJwtAuthentication(this IServiceCollection services, IConfiguration configuration)

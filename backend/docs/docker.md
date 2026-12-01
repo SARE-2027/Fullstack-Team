@@ -18,8 +18,10 @@ Within seconds:
 - PostgreSQL 16 starts and applies all **EF Core migrations** automatically.
 - The default admin (`admin@sare.com` / `Admin@123456`), demo products, and 7 built-in payment methods are seeded automatically.
 - **API & Swagger UI:** `http://localhost:5000/swagger`
-- **Health Check:** `http://localhost:5000/health`
+- **Health Check:** `http://localhost:5000/health` *(verifies live PostgreSQL connectivity; returns `200` when connected or `503` when unreachable)*
 - **Kiosk App (`sare_kiosk.exe`):** Connects directly to `http://localhost:5000` with zero extra configuration.
+
+> **Production Deployment Note:** When running with `ASPNETCORE_ENVIRONMENT=Production`, you must override `Jwt__SecretKey` (>= 32 chars), `Payments__TransferInboxSecret`, and `Cors__AllowedOrigins__0` via environment variables; startup intentionally fails fast if default development secrets are still configured.
 
 > **First-time repository owner note for `ghcr.io`:**
 > After the first run of the `Publish SARE Backend Docker Image` GitHub Action, open **Packages -> `sare-api` -> Package settings** on GitHub and set visibility to **Public** (or link it to the repository) so teammates can pull the image without running `docker login ghcr.io`.

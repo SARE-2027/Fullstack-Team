@@ -37,6 +37,9 @@ public sealed class CatalogApiFactory : WebApplicationFactory<Program>
     public bool EnableAsyncShelfCorrelation { get; init; }
     public int? ShelfTelemetryRateLimitPerMinute { get; init; }
     public int? CartTelemetryRateLimitPerMinute { get; init; }
+    public int? AuthRateLimitPerMinute { get; init; }
+    public string EnvironmentName { get; init; } = "Testing";
+    public string[]? CorsAllowedOrigins { get; init; }
     public bool UseApplicationJwt { get; init; }
     public bool EnableMockProvider { get; init; } = true;
     public string TransferInboxSecret { get; init; } = "test-transfer-inbox-secret";
@@ -51,8 +54,14 @@ public sealed class CatalogApiFactory : WebApplicationFactory<Program>
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
-        builder.UseEnvironment("Testing");
+        builder.UseEnvironment(EnvironmentName);
         builder.UseSetting("CartFleet:TelemetryRateLimitPerMinute", (CartTelemetryRateLimitPerMinute ?? 0).ToString());
+        builder.UseSetting("Auth:RateLimitPerMinute", (AuthRateLimitPerMinute ?? 0).ToString());
+        if (CorsAllowedOrigins is not null)
+        {
+            for (var i = 0; i < CorsAllowedOrigins.Length; i++)
+                builder.UseSetting($"Cors:AllowedOrigins:{i}", CorsAllowedOrigins[i]);
+        }
         builder.ConfigureServices(services =>
         {
             services.RemoveAll<AppDbContext>();

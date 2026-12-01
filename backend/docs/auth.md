@@ -135,8 +135,10 @@ Instead of overlapping feature-specific policy names, the API uses **two hierarc
 - **Hardware Devices (no JWT):**
   - Carts: `X-Cart-Token: <hardwareToken>` header on `PATCH /api/v1/carts/{cartId}/telemetry`, or `JoinCartGroup(cartId, hardwareToken)` on `/hubs/cart`.
   - Shelves: `X-Shelf-Token: <hardwareToken>` header on `PATCH /api/v1/shelves/{shelfId}/telemetry`, or `JoinShelfGroup(shelfId, hardwareToken)` on `/hubs/shelf`.
-- **Configuration (`Jwt` section in `appsettings.json` / User Secrets / env vars):**
-  - `Jwt:SecretKey` (required signing secret)
+- **Configuration (`Jwt`, `Auth`, `Cors` sections in `appsettings.json` / User Secrets / env vars):**
+  - `Jwt:SecretKey` (required signing secret; **in `Production`, startup fails fast** if missing, shorter than 32 characters, or still set to the default development key)
   - `Jwt:Issuer` / `Jwt:Audience`
   - `Jwt:ExpiryMinutes` (default: `60`)
   - `Jwt:RefreshTokenExpiryDays` (default: `7`)
+  - `Auth:RateLimitPerMinute` (default: `20` per IP on `register`, `login`, `login-nfc`, `refresh`; `0` disables)
+  - `Cors:AllowedOrigins` (explicit origin allow-list; empty allows local origins in `Development`/`Testing` and denies cross-origin requests in `Production`)

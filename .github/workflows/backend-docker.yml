@@ -7,6 +7,12 @@ on:
     paths:
       - 'backend/**'
       - '.github/workflows/backend-docker.yml'
+  pull_request:
+    branches:
+      - main
+    paths:
+      - 'backend/**'
+      - '.github/workflows/backend-docker.yml'
   workflow_dispatch:
     inputs:
       tag:
@@ -46,6 +52,7 @@ jobs:
   publish:
     name: Build & Push Multi-Arch Image to GHCR
     needs: test
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
