@@ -7,6 +7,7 @@ using Microsoft.AspNetCore.SignalR;
 using Microsoft.AspNetCore.SignalR.Client;
 using Microsoft.AspNetCore.Http.Connections;
 using Microsoft.EntityFrameworkCore;
+using SARE.Application.Common.DTOs;
 using SARE.Application.Common.Security;
 using SARE.Application.DTOs.Cart;
 using SARE.Domain.Cart;
@@ -63,7 +64,11 @@ public sealed class SessionCartIntegrationTests : IAsyncLifetime
         Assert.Equal(expected, response.StatusCode);
         if (expected == HttpStatusCode.OK)
         {
-            Assert.Empty((await response.Content.ReadFromJsonAsync<List<CartSummaryResponse>>())!);
+            var page = (await response.Content.ReadFromJsonAsync<PagedResponse<CartSummaryResponse>>())!;
+            Assert.Empty(page.Items);
+            Assert.Equal(0, page.TotalCount);
+            Assert.Equal(1, page.Page);
+            Assert.Equal(20, page.PageSize);
         }
     }
 
@@ -111,8 +116,9 @@ public sealed class SessionCartIntegrationTests : IAsyncLifetime
         var joined = await hub.InvokeAsync<CartSummaryResponse?>("JoinCartGroup", CartId, CartToken);
         Assert.Equal(expected, JsonSerializer.Serialize(joined));
         _client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", _factory.CreateToken("Admin"));
-        var all = (await _client.GetFromJsonAsync<List<CartSummaryResponse>>("/api/v1/sessions"))!;
-        Assert.Equal(expected, JsonSerializer.Serialize(Assert.Single(all)));
+        var all = (await _client.GetFromJsonAsync<PagedResponse<CartSummaryResponse>>("/api/v1/sessions"))!;
+        Assert.Equal(1, all.TotalCount);
+        Assert.Equal(expected, JsonSerializer.Serialize(Assert.Single(all.Items)));
 
         var retry = await _client.PostAsJsonAsync($"/api/v1/sessions/{started.SessionId}/movements", request);
         Assert.Equal(HttpStatusCode.OK, retry.StatusCode);
@@ -168,7 +174,9 @@ public sealed class SessionCartIntegrationTests : IAsyncLifetime
         var second = await StartAsync(new StartSessionRequest("C-OTHER"));
 
         _client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", _factory.CreateToken("Admin"));
-        var sessions = (await _client.GetFromJsonAsync<List<CartSummaryResponse>>("/api/v1/sessions"))!;
+        var page = (await _client.GetFromJsonAsync<PagedResponse<CartSummaryResponse>>("/api/v1/sessions"))!;
+        var sessions = page.Items;
+        Assert.Equal(2, page.TotalCount);
         Assert.Equal(2, sessions.Count);
         Assert.Equal(second.SessionId, sessions[0].SessionId);
         var closed = sessions.Single(session => session.SessionId == first.SessionId);
@@ -186,6 +194,80 @@ public sealed class SessionCartIntegrationTests : IAsyncLifetime
         Assert.Empty(sessions[0].Items);
         var detail = await _client.GetFromJsonAsync<CartSummaryResponse>($"/api/v1/sessions/{first.SessionId}");
         Assert.Equal(JsonSerializer.Serialize(detail), JsonSerializer.Serialize(closed));
+    }
+
+    [Fact]
+    public async Task SessionsPaginationOrdersOpenFirstAndSupportsStatusCartAndBasketStateFilters()
+    {
+        await AddOtherCartAsync();
+        // Start an older open session on C-TEST first
+        var olderOpen = await StartAsync(new StartSessionRequest(CartId));
+
+        // Start a NEWER session on C-OTHER and close it so its StartedAt is strictly newer than olderOpen
+        await Task.Delay(15);
+        var newerClosed = await StartAsync(new StartSessionRequest("C-OTHER"));
+        Assert.Equal(HttpStatusCode.OK,
+            (await _client.PostAsJsonAsync($"/api/v1/sessions/{newerClosed.SessionId}/close", new CloseSessionRequest())).StatusCode);
+
+        // Start a second open session on C-OTHER (newest overall) and freeze it into NeedsStaff
+        await Task.Delay(15);
+        var newestOpenNeedsStaff = await StartAsync(new StartSessionRequest("C-OTHER"));
+        var staffReq = await _client.PostAsJsonAsync(
+            $"/api/v1/sessions/{newestOpenNeedsStaff.SessionId}/staff-request",
+            new CartAuditCommand(Guid.NewGuid(), Guid.NewGuid(), 1, Guid.NewGuid(), newestOpenNeedsStaff.Version) { Reason = "Need help" });
+        Assert.Equal(HttpStatusCode.OK, staffReq.StatusCode);
+
+        // Unfiltered list: open sessions ALWAYS come before closed sessions, even when closed is newer than olderOpen
+        var all = (await _client.GetFromJsonAsync<PagedResponse<CartSummaryResponse>>("/api/v1/sessions?page=1&pageSize=10"))!;
+        Assert.Equal(3, all.TotalCount);
+        Assert.Equal(
+            [newestOpenNeedsStaff.SessionId, olderOpen.SessionId, newerClosed.SessionId],
+            all.Items.Select(s => s.SessionId).ToArray());
+
+        // Pagination slices cleanly across pages and beyond the last page
+        var page1 = (await _client.GetFromJsonAsync<PagedResponse<CartSummaryResponse>>("/api/v1/sessions?page=1&pageSize=2"))!;
+        Assert.Equal(3, page1.TotalCount);
+        Assert.Equal([newestOpenNeedsStaff.SessionId, olderOpen.SessionId], page1.Items.Select(s => s.SessionId).ToArray());
+
+        var page2 = (await _client.GetFromJsonAsync<PagedResponse<CartSummaryResponse>>("/api/v1/sessions?page=2&pageSize=2"))!;
+        Assert.Equal(3, page2.TotalCount);
+        Assert.Equal([newerClosed.SessionId], page2.Items.Select(s => s.SessionId).ToArray());
+
+        var beyond = (await _client.GetFromJsonAsync<PagedResponse<CartSummaryResponse>>("/api/v1/sessions?page=5&pageSize=2"))!;
+        Assert.Equal(3, beyond.TotalCount);
+        Assert.Empty(beyond.Items);
+
+        // Filter by status=open (live dashboard snapshot)
+        var openOnly = (await _client.GetFromJsonAsync<PagedResponse<CartSummaryResponse>>("/api/v1/sessions?status=open"))!;
+        Assert.Equal(2, openOnly.TotalCount);
+        Assert.All(openOnly.Items, s => Assert.Equal("open", s.Status));
+
+        // Filter by status=closed
+        var closedOnly = (await _client.GetFromJsonAsync<PagedResponse<CartSummaryResponse>>("/api/v1/sessions?status=closed"))!;
+        Assert.Equal(1, closedOnly.TotalCount);
+        Assert.Equal(newerClosed.SessionId, Assert.Single(closedOnly.Items).SessionId);
+
+        // Filter by cartId
+        var cartFiltered = (await _client.GetFromJsonAsync<PagedResponse<CartSummaryResponse>>($"/api/v1/sessions?cartId={CartId}"))!;
+        Assert.Equal(1, cartFiltered.TotalCount);
+        Assert.Equal(olderOpen.SessionId, Assert.Single(cartFiltered.Items).SessionId);
+
+        // Filter by basketState=NeedsStaff
+        var needsStaff = (await _client.GetFromJsonAsync<PagedResponse<CartSummaryResponse>>("/api/v1/sessions?status=open&basketState=NeedsStaff"))!;
+        Assert.Equal(1, needsStaff.TotalCount);
+        Assert.Equal(newestOpenNeedsStaff.SessionId, Assert.Single(needsStaff.Items).SessionId);
+    }
+
+    [Theory]
+    [InlineData("page=0")]
+    [InlineData("pageSize=0")]
+    [InlineData("pageSize=101")]
+    [InlineData("page=2147483647&pageSize=100")]
+    [InlineData("cartId=012345678901234567890123456789012")]
+    public async Task SessionsPaginationRejectsInvalidQueries(string query)
+    {
+        var response = await _client.GetAsync($"/api/v1/sessions?{query}");
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
     }
 
     [Fact]

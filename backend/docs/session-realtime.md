@@ -6,11 +6,19 @@ HTTP individual-session routes require a device token or permitted Admin/Staff J
 
 ## Load the initial state
 
-`GET /api/v1/sessions` requires a **Staff or Admin** JWT (`Staff` policy). It returns an array of all sessions
-across all carts, including closed and abandoned sessions, newest first. This is
-an unpaged endpoint for loading the current session collection in one request.
-Session metadata, user names, and active invoice items are read together in one
-database query; there is no query per session or per item.
+`GET /api/v1/sessions` requires a **Staff or Admin** JWT (`Staff` policy). It returns a
+`PagedResponse<CartSummaryResponse>` (`items`, `totalCount`, `page`, `pageSize`) ordered with
+**`open` sessions first**, then newest `startedAt` descending (tie-broken by `id`).
+Supported optional query parameters:
+
+- `status`: `open` | `closed` | `abandoned` (omit for all statuses; live dashboards typically pass `?status=open&pageSize=100` before merging SignalR `SessionUpdated` events).
+- `cartId`: filter sessions for a specific cart (max 32 characters).
+- `basketState`: `Verified` | `Pending` | `NeedsStaff` | `Auditing`.
+- `page`: positive integer (default `1`).
+- `pageSize`: integer from `1` to `100` (default `20`).
+
+Session metadata, user names, active items, audit drafts, and pending movements are loaded with
+EF Core `.AsSplitQuery()` to avoid Cartesian joins without per-session N+1 queries.
 
 `GET /api/v1/sessions/{sessionId}` and `GET /api/v1/carts/{cartId}/session` both require a **Staff or Admin** JWT (`Staff` policy) and return
 the same `CartSummaryResponse` for an individual session. Both HTTP start routes
@@ -22,7 +30,7 @@ in `session` when present. Device credentials permit access to that cart only vi
 
 | Method | Route | Policy | Description |
 | --- | --- | --- | --- |
-| `GET` | `/api/v1/sessions` | `Staff` (`Staff` / `Admin`) | Load all sessions (newest first) |
+| `GET` | `/api/v1/sessions` | `Staff` (`Staff` / `Admin`) | Paginated sessions (`?status=&cartId=&basketState=&page=1&pageSize=20`), `open` first then newest |
 | `GET` | `/api/v1/sessions/{id}` | `Staff` (`Staff` / `Admin`) | Read one session summary with active items and audit state |
 | `POST` | `/api/v1/sessions/{id}/close` | `Staff` (`Staff` / `Admin`) | Close or abandon an open session |
 | `POST` | `/api/v1/sessions/{sessionId}/staff-request` | `Staff` (`Staff` / `Admin`) | Freeze session for staff review (`NeedsStaff`) |

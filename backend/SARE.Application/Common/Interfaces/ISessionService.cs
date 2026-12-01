@@ -1,10 +1,13 @@
+using SARE.Application.Common.DTOs;
 using SARE.Application.DTOs.Cart;
 
 namespace SARE.Application.Common.Interfaces;
 
 public interface ISessionService
 {
-    Task<IReadOnlyList<CartSummaryResponse>> GetSessionsAsync(CancellationToken ct = default);
+    Task<PagedResponse<CartSummaryResponse>> GetSessionsAsync(
+        SessionQuery? query = null,
+        CancellationToken ct = default);
 
     Task<CartSummaryResponse> StartSessionAsync(
         StartSessionRequest request,

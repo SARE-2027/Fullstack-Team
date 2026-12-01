@@ -1,5 +1,6 @@
 using FluentValidation;
 using SARE.Application.Common;
+using SARE.Application.Common.DTOs;
 using SARE.Application.Common.Exceptions;
 using ValidationException = SARE.Application.Common.Exceptions.ValidationException;
 using SARE.Application.Common.Interfaces;
@@ -19,6 +20,7 @@ public class SessionService(
     IUnitOfWork uow,
     IValidator<StartSessionRequest>? startValidator = null,
     IValidator<CloseSessionRequest>? closeValidator = null,
+    IValidator<SessionQuery>? queryValidator = null,
     IPaymentRepository? payments = null,
     TimeProvider? timeProvider = null) : ISessionService
 {
@@ -31,9 +33,15 @@ public class SessionService(
             await cartNotifications.NotifyCartUpdatedAsync(CartFleetRules.ToResponse(snapshot, UtcNow()), ct);
     }
 
-    public Task<IReadOnlyList<CartSummaryResponse>> GetSessionsAsync(CancellationToken ct = default)
+    public async Task<PagedResponse<CartSummaryResponse>> GetSessionsAsync(
+        SessionQuery? query = null,
+        CancellationToken ct = default)
     {
-        return sessions.GetAllSummariesAsync(ct);
+        query ??= new SessionQuery();
+        if (queryValidator is not null)
+            await queryValidator.ValidateAndThrowAsync(query, ct);
+
+        return await sessions.GetPagedSummariesAsync(query, ct);
     }
 
     public async Task<CartSummaryResponse> StartSessionAsync(
@@ -73,7 +81,7 @@ public class SessionService(
         if (user is { IsActive: false }) throw new BusinessRuleException("حساب المستخدم معطل");
 
         // 4. إنشاء الجلسة الجديدة
-        var now = DateTime.UtcNow;
+        var now = UtcNow();
         var session = new Session
         {
             Id = Guid.NewGuid(),
@@ -156,7 +164,7 @@ public class SessionService(
         }
 
         // 4. تحديث حالة الجلسة ووقت الإغلاق
-        var now = DateTime.UtcNow;
+        var now = UtcNow();
         session.Status = request?.Reason == CloseReason.Abandoned
             ? SessionStatus.Abandoned
             : SessionStatus.Closed;

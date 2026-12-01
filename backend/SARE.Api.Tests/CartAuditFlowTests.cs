@@ -6,6 +6,7 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Threading.Channels;
+using SARE.Application.Common.DTOs;
 using SARE.Application.Common.Security;
 using SARE.Application.DTOs.Cart;
 using SARE.Domain.Cart;
@@ -441,8 +442,8 @@ public sealed class CartAuditFlowTests : IAsyncLifetime
         Assert.Equal(HttpStatusCode.OK, start.StatusCode);
         var audit = (await start.Content.ReadFromJsonAsync<CartMovementResult>())!.Session.Audit!.Id;
         await ReportAsync([Scan("A")], audit: audit);
-        var sessions = await client.GetFromJsonAsync<List<CartSummaryResponse>>("/api/v1/sessions");
-        Assert.Single(sessions!.Single(s => s.SessionId == _session).Audit!.Items);
+        var sessions = await client.GetFromJsonAsync<PagedResponse<CartSummaryResponse>>("/api/v1/sessions");
+        Assert.Single(sessions!.Items.Single(s => s.SessionId == _session).Audit!.Items);
         await ReportAsync([], new(0, 100, true), audit);
         var commit = await client.PostAsJsonAsync($"{root}/audit/commit", await CommandAsync(audit));
         Assert.Equal(HttpStatusCode.OK, commit.StatusCode);

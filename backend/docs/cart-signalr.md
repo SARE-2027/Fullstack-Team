@@ -58,7 +58,7 @@ These use the connection's JWT and do not require a device join. Configure
 
 | Method | Arguments | Policy and result |
 | --- | --- | --- |
-| JoinSessionsGroup | None. | Staff/Admin (`Staff` policy); subscribes to `SessionUpdated` and `CartUpdated` for all carts. Initial collections: `GET /api/v1/sessions` and `GET /api/v1/carts`. |
+| JoinSessionsGroup | None. | Staff/Admin (`Staff` policy); subscribes to `SessionUpdated` and `CartUpdated` for all carts. Initial collections: `GET /api/v1/sessions?status=open&pageSize=100` and `GET /api/v1/carts`. |
 | LeaveSessionsGroup | None. | Staff/Admin (`Staff` policy); unsubscribes from all-session and fleet updates. |
 | JoinCashierQueueGroup | None. | Staff/Admin (`Staff` policy); subscribes to live `CashierPaymentUpdated` and `TransferNotificationReceived` events. |
 | LeaveCashierQueueGroup | None. | Staff/Admin (`Staff` policy); unsubscribes from cashier queue events. |

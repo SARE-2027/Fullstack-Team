@@ -308,8 +308,8 @@ Content-Type: application/json
   "swVersion": "pi-v1"
 }
 
-### Sessions (Staff/Admin): list all sessions
-GET {{baseUrl}}/api/v1/sessions
+### Sessions (Staff/Admin): list paginated sessions (open first, newest first)
+GET {{baseUrl}}/api/v1/sessions?status=open&page=1&pageSize=20
 Authorization: Bearer {{staffToken}}
 
 ### Sessions (Staff/Admin): get session details

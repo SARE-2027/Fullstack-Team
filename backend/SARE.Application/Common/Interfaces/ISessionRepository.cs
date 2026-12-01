@@ -1,3 +1,4 @@
+using SARE.Application.Common.DTOs;
 using SARE.Application.DTOs.Cart;
 using SARE.Domain.Cart;
 
@@ -5,7 +6,7 @@ namespace SARE.Application.Common.Interfaces;
 
 public interface ISessionRepository
 {
-    Task<IReadOnlyList<CartSummaryResponse>> GetAllSummariesAsync(CancellationToken ct = default);
+    Task<PagedResponse<CartSummaryResponse>> GetPagedSummariesAsync(SessionQuery query, CancellationToken ct = default);
     Task<CartSummaryResponse?> GetSummaryAsync(Guid sessionId, CancellationToken ct = default);
     Task<CartSummaryResponse?> GetActiveSummaryByCartIdAsync(string cartId, CancellationToken ct = default);
     Task<Session?> GetActiveByCartIdAsync(string cartId, CancellationToken ct = default);

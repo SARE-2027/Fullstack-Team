@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using SARE.Api.Authorization;
+using SARE.Application.Common.DTOs;
 using SARE.Application.Common.Interfaces;
 using SARE.Application.DTOs.Cart;
 
@@ -16,8 +17,10 @@ public sealed class SessionsController(
 {
     [HttpGet]
     [Authorize(Policy = AuthorizationPolicies.Staff)]
-    public async Task<ActionResult<IReadOnlyList<CartSummaryResponse>>> GetSessions(CancellationToken ct) =>
-        Ok(await sessionService.GetSessionsAsync(ct));
+    public async Task<ActionResult<PagedResponse<CartSummaryResponse>>> GetSessions(
+        [FromQuery] SessionQuery query,
+        CancellationToken ct) =>
+        Ok(await sessionService.GetSessionsAsync(query, ct));
 
     [HttpPost]
     [Authorize(Policy = AuthorizationPolicies.Admin)]

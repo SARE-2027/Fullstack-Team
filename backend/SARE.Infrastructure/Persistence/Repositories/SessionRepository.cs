@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using SARE.Application.Common.DTOs;
 using SARE.Application.Common.Exceptions;
 using SARE.Application.Common.Interfaces;
 using SARE.Application.DTOs.Cart;
@@ -9,11 +10,43 @@ using SARE.Application.Services.Payments;
 
 namespace SARE.Infrastructure.Persistence.Repositories;
 
-public class SessionRepository(AppDbContext db) : ISessionRepository
+public class SessionRepository(AppDbContext db, TimeProvider? timeProvider = null) : ISessionRepository
 {
-    public async Task<IReadOnlyList<CartSummaryResponse>> GetAllSummariesAsync(CancellationToken ct = default)
+    public async Task<PagedResponse<CartSummaryResponse>> GetPagedSummariesAsync(
+        SessionQuery query,
+        CancellationToken ct = default)
     {
-        return await ReadSummariesAsync(db.Sessions.AsNoTracking(), ct);
+        var filtered = db.Sessions.AsNoTracking();
+
+        if (query.Status.HasValue)
+            filtered = filtered.Where(session => session.Status == query.Status.Value);
+
+        if (!string.IsNullOrWhiteSpace(query.CartId))
+        {
+            var cartId = query.CartId.Trim();
+            filtered = filtered.Where(session => session.CartId == cartId);
+        }
+
+        if (query.BasketState.HasValue)
+            filtered = filtered.Where(session => session.BasketState == query.BasketState.Value);
+
+        var totalCount = await filtered.CountAsync(ct);
+        if (totalCount == 0)
+            return new PagedResponse<CartSummaryResponse>([], 0, query.Page, query.PageSize);
+
+        var skip = (query.Page - 1) * query.PageSize;
+        if (skip >= totalCount)
+            return new PagedResponse<CartSummaryResponse>([], totalCount, query.Page, query.PageSize);
+
+        var pageSessions = filtered
+            .OrderBy(session => session.Status == SessionStatus.Open ? 0 : 1)
+            .ThenByDescending(session => session.StartedAt)
+            .ThenBy(session => session.Id)
+            .Skip(skip)
+            .Take(query.PageSize);
+
+        var items = await ReadSummariesAsync(pageSessions, ct);
+        return new PagedResponse<CartSummaryResponse>(items, totalCount, query.Page, query.PageSize);
     }
 
     public async Task<CartSummaryResponse?> GetSummaryAsync(Guid sessionId, CancellationToken ct = default)
@@ -33,12 +66,12 @@ public class SessionRepository(AppDbContext db) : ISessionRepository
 
     private async Task<List<CartSummaryResponse>> ReadSummariesAsync(IQueryable<Session> sessions, CancellationToken ct)
     {
-        // One database query reads session metadata and its active items together.
+        // Split query prevents Cartesian explosion across active items, audit drafts, and pending movements.
         var rows = await (
             from session in sessions
             join user in db.Users on session.UserId equals (Guid?)user.Id into sessionUsers
             from user in sessionUsers.DefaultIfEmpty()
-            orderby session.StartedAt descending, session.Id
+            orderby session.Status == SessionStatus.Open ? 0 : 1, session.StartedAt descending, session.Id
             select new
             {
                 Session = session,
@@ -72,9 +105,9 @@ public class SessionRepository(AppDbContext db) : ISessionRepository
                     .ThenByDescending(payment => payment.Id)
                     .FirstOrDefault()
             }
-        ).ToListAsync(ct);
+        ).AsSplitQuery().ToListAsync(ct);
 
-        var now = DateTime.UtcNow;
+        var now = (timeProvider ?? TimeProvider.System).GetUtcNow().UtcDateTime;
         return rows.Select(row =>
         {
             var items = row.Items.Select(entry => new SessionItemDto(entry.Unit.Id, entry.Unit.VariantId,
