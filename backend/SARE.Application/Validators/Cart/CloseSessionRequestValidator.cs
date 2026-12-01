@@ -8,11 +8,11 @@ public class CloseSessionRequestValidator : AbstractValidator<CloseSessionReques
     public CloseSessionRequestValidator()
     {
         RuleFor(x => x.ClosedByUserId)
-            .Must(id => id != Guid.Empty).WithMessage("معرف المستخدم لا يمكن أن يكون فارغاً عند تمريره")
+            .Must(id => id != Guid.Empty).WithMessage("ClosedByUserId cannot be empty when provided.")
             .When(x => x.ClosedByUserId.HasValue);
 
         RuleFor(x => x.Reason)
-            .IsInEnum().WithMessage("سبب الإغلاق غير صالح")
+            .IsInEnum().WithMessage("Invalid session close reason.")
             .When(x => x.Reason.HasValue);
     }
 }

@@ -47,7 +47,7 @@ the exact positional order used by the client's `invoke` call.
 | LeaveCartGroup | cartId. | No result; removes subscriptions and command access for the bound cart. |
 
 RegisterCart is anonymous but works only while an admin has opened registration
-(closed by default, in-memory, closed again after a server restart); otherwise it
+(closed by default, backed by `IDistributedCache`); otherwise it
 fails with REGISTRATION_CLOSED. It does not join the cart. Unprovisioned/invalid credentials cannot read a
 cart's session. Replaced credentials cannot continue issuing commands.
 
@@ -62,7 +62,7 @@ These use the connection's JWT and do not require a device join. Configure
 | LeaveSessionsGroup | None. | Staff/Admin (`Staff` policy); unsubscribes from all-session and fleet updates. |
 | JoinCashierQueueGroup | None. | Staff/Admin (`Staff` policy); subscribes to live `CashierPaymentUpdated` and `TransferNotificationReceived` events. |
 | LeaveCashierQueueGroup | None. | Staff/Admin (`Staff` policy); unsubscribes from cashier queue events. |
-| SetCartRegistrationOpen | open (bool). | Admin (`Admin` policy); opens/closes anonymous `RegisterCart` and returns the new state. In-memory, closed by default. |
+| SetCartRegistrationOpen | open (bool). | Admin (`Admin` policy); opens/closes anonymous `RegisterCart` and returns the new state. Backed by `IDistributedCache`, closed by default. |
 | GetCartRegistrationOpen | None. | Admin (`Admin` policy); returns whether `RegisterCart` is currently open. |
 
 Apart from the registration toggle, staff/admin mutations use **HTTP endpoints only**. The hub has no staff/admin

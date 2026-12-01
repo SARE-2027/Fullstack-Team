@@ -191,7 +191,7 @@ public sealed class ShelfService(
         var shelf = await shelves.GetByIdAsync(shelfId, ct);
         if (shelf is null || string.IsNullOrWhiteSpace(shelf.TokenHash) || string.IsNullOrWhiteSpace(hardwareToken)
             || !TokenHasher.VerifyToken(hardwareToken, shelf.TokenHash))
-            throw new UnauthorizedException("رمز مصادقة الرف (X-Shelf-Token) غير صالح أو مفقود", "INVALID_SHELF_TOKEN");
+            throw new UnauthorizedException("Shelf authentication token (X-Shelf-Token) is missing or invalid.", "INVALID_SHELF_TOKEN");
 
         return await ApplyTelemetryAsync(shelf, request, ct);
     }

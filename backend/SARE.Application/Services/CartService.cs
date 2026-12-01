@@ -78,7 +78,7 @@ public class CartService(
             || string.IsNullOrWhiteSpace(hardwareToken)
             || !TokenHasher.VerifyToken(hardwareToken, cart.TokenHash))
         {
-            throw new UnauthorizedException("رمز مصادقة العربة (X-Cart-Token) غير صالح أو مفقود", "INVALID_CART_TOKEN");
+            throw new UnauthorizedException("Cart authentication token (X-Cart-Token) is missing or invalid.", "INVALID_CART_TOKEN");
         }
 
         if (request.BatteryPct is not null)

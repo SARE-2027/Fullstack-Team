@@ -5,7 +5,7 @@ namespace SARE.Application.Common.Exceptions;
 public class ValidationException : AppException
 {
     public ValidationException(IEnumerable<ValidationFailure> failures)
-        : base("حدث خطأ في التحقق من صحة البيانات المدخلة", 400, "خطأ في التحقق من البيانات", "VALIDATION_FAILED")
+        : base("One or more validation errors occurred.", 400, "Validation failed.", "VALIDATION_FAILED")
     {
         Errors = failures
             .GroupBy(e => e.PropertyName, e => e.ErrorMessage)
@@ -13,7 +13,7 @@ public class ValidationException : AppException
     }
 
     public ValidationException(string propertyName, string errorMessage)
-        : base("حدث خطأ في التحقق من صحة البيانات المدخلة", 400, "خطأ في التحقق من البيانات", "VALIDATION_FAILED")
+        : base("One or more validation errors occurred.", 400, "Validation failed.", "VALIDATION_FAILED")
     {
         Errors = new Dictionary<string, string[]>
         {

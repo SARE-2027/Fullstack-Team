@@ -38,6 +38,8 @@ All authentication endpoints live under `/api/v1/auth` in `AuthController`. SARE
   - Only revokes tokens owned by the authenticated user (`userId` from JWT); attempting to revoke another user's token or an already-revoked token is a no-op returning `204 No Content`.
 - **`GET /api/v1/auth/me`**:
   - Reads `userId` from the authenticated JWT and returns `UserDto` (or `404` if the user no longer exists).
+- **Unified Error Format (RFC 7807 `ProblemDetails`)**:
+  - All validation (`400`), authentication (`401`), and lookup (`404`) errors flow through `GlobalExceptionHandler` and return `application/problem+json` with `status`, `title`, `detail` (or `errors` for FluentValidation), `instance`, `traceId`, and structured `errorCode` values (e.g., `EMAIL_ALREADY_EXISTS`, `NFC_ALREADY_EXISTS`, `INVALID_CREDENTIALS`, `ACCOUNT_LOCKED`, `NFC_LOGIN_FORBIDDEN`, `INVALID_ACCESS_TOKEN`, `INVALID_REFRESH_TOKEN`, `USER_NOT_FOUND`).
 
 ### Request & Response Examples
 

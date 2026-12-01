@@ -34,7 +34,7 @@ public class CartHub(
     [AllowAnonymous]
     public Task<CartRegistrationResponse> RegisterCart(CreateCartRequest request) => ExecuteAsync(async () =>
     {
-        if (!registrationGate.IsOpen)
+        if (!await registrationGate.IsOpenAsync(Context.ConnectionAborted))
             throw new HubException("REGISTRATION_CLOSED: Cart registration is closed. An admin must open it first.");
         if (request is null) throw new HubException("VALIDATION_FAILED: Request is required.");
         if (Context.Items.ContainsKey(CartConnectionKey))
@@ -43,16 +43,13 @@ public class CartHub(
         return await cartService.RegisterCartAsync(request, Context.ConnectionAborted);
     });
 
-    // الأدمن يفتح/يقفل تسجيل العربات الجديدة، ويرجع الحالة بعد التعديل.
     [Authorize(Policy = AuthorizationPolicies.Admin)]
-    public bool SetCartRegistrationOpen(bool open)
-    {
-        registrationGate.Set(open);
-        return registrationGate.IsOpen;
-    }
+    public Task<bool> SetCartRegistrationOpen(bool open) =>
+        registrationGate.SetAsync(open, Context.ConnectionAborted);
 
     [Authorize(Policy = AuthorizationPolicies.Admin)]
-    public bool GetCartRegistrationOpen() => registrationGate.IsOpen;
+    public Task<bool> GetCartRegistrationOpen() =>
+        registrationGate.IsOpenAsync(Context.ConnectionAborted);
 
     [Authorize(Policy = AuthorizationPolicies.Staff)]
     public Task JoinSessionsGroup()
@@ -86,14 +83,14 @@ public class CartHub(
         var cart = await carts.GetByIdAsync(cartId);
         if (cart is null)
         {
-            throw new HubException($"العربة {cartId} غير مسجلة في النظام");
+            throw new HubException($"CART_NOT_FOUND: Cart '{cartId}' is not registered.");
         }
 
         // Cart subscriptions require a provisioned hardware token, including for anonymous device clients.
         if (string.IsNullOrWhiteSpace(cart.TokenHash) || string.IsNullOrWhiteSpace(hardwareToken)
             || !TokenHasher.VerifyToken(hardwareToken, cart.TokenHash))
         {
-            throw new HubException("رمز مصادقة العربة غير صالح للاتصال بالقناة");
+            throw new HubException("INVALID_CART_TOKEN: Cart authentication token is invalid.");
         }
 
         if (Context.Items.TryGetValue(CartConnectionKey, out var previous) && previous is CartConnection connection)

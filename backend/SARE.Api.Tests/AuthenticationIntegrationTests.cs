@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using System.Text.Json;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -182,6 +183,50 @@ public sealed class AuthenticationIntegrationTests : IAsyncLifetime
         // NFC login also respects account lockout
         Assert.Equal(HttpStatusCode.Unauthorized,
             (await _client.PostAsJsonAsync("/api/v1/auth/login-nfc", new NfcLoginRequest("NFC-LOCK-1"))).StatusCode);
+    }
+
+    [Fact]
+    public async Task AuthErrorsReturnRfc7807ProblemDetails()
+    {
+        // Validation error -> 400 application/problem+json with camelCase errors dictionary
+        var invalidRequest = await _client.PostAsJsonAsync("/api/v1/auth/login", new LoginRequest("", ""));
+        Assert.Equal(HttpStatusCode.BadRequest, invalidRequest.StatusCode);
+        Assert.Equal("application/problem+json", invalidRequest.Content.Headers.ContentType?.MediaType);
+        using (var doc = JsonDocument.Parse(await invalidRequest.Content.ReadAsStringAsync()))
+        {
+            Assert.Equal(400, doc.RootElement.GetProperty("status").GetInt32());
+            Assert.True(doc.RootElement.TryGetProperty("errors", out var errors));
+            Assert.True(errors.TryGetProperty("email", out _));
+            Assert.True(doc.RootElement.TryGetProperty("traceId", out _));
+        }
+
+        // Invalid credentials -> 401 application/problem+json with errorCode & detail
+        var unauthorized = await _client.PostAsJsonAsync("/api/v1/auth/login",
+            new LoginRequest("nobody@example.com", "Password123!"));
+        Assert.Equal(HttpStatusCode.Unauthorized, unauthorized.StatusCode);
+        Assert.Equal("application/problem+json", unauthorized.Content.Headers.ContentType?.MediaType);
+        using (var doc = JsonDocument.Parse(await unauthorized.Content.ReadAsStringAsync()))
+        {
+            Assert.Equal(401, doc.RootElement.GetProperty("status").GetInt32());
+            Assert.Equal("INVALID_CREDENTIALS", doc.RootElement.GetProperty("errorCode").GetString());
+            Assert.False(string.IsNullOrWhiteSpace(doc.RootElement.GetProperty("detail").GetString()));
+            Assert.True(doc.RootElement.TryGetProperty("traceId", out _));
+        }
+
+        // Duplicate registration -> 400 application/problem+json with EMAIL_ALREADY_EXISTS
+        Assert.Equal(HttpStatusCode.OK,
+            (await _client.PostAsJsonAsync("/api/v1/auth/register",
+                new RegisterRequest("Dup", "dup@example.com", "Password123!"))).StatusCode);
+        var duplicate = await _client.PostAsJsonAsync("/api/v1/auth/register",
+            new RegisterRequest("Dup 2", "dup@example.com", "Password123!"));
+        Assert.Equal(HttpStatusCode.BadRequest, duplicate.StatusCode);
+        Assert.Equal("application/problem+json", duplicate.Content.Headers.ContentType?.MediaType);
+        using (var doc = JsonDocument.Parse(await duplicate.Content.ReadAsStringAsync()))
+        {
+            Assert.Equal(400, doc.RootElement.GetProperty("status").GetInt32());
+            Assert.Equal("EMAIL_ALREADY_EXISTS", doc.RootElement.GetProperty("errorCode").GetString());
+            Assert.True(doc.RootElement.TryGetProperty("traceId", out _));
+        }
     }
 
 

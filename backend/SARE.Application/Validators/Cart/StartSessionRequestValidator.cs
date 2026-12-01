@@ -11,11 +11,11 @@ public class StartSessionRequestValidator : AbstractValidator<StartSessionReques
         RuleFor(x => x).Must(x => !x.UserId.HasValue || string.IsNullOrWhiteSpace(x.NfcUid))
             .WithMessage("Choose UserId or NfcUid, not both.").OverridePropertyName("UserId");
         RuleFor(x => x.CartId)
-            .NotEmpty().WithMessage("معرف السلة (CartId) مطلوب")
-            .MaximumLength(32).WithMessage("معرف السلة يجب ألا يتجاوز 32 حرفاً");
+            .NotEmpty().WithMessage("CartId is required.")
+            .MaximumLength(32).WithMessage("CartId must not exceed 32 characters.");
 
         RuleFor(x => x.NfcUid)
-            .MaximumLength(64).WithMessage("معرف الـ NFC يجب ألا يتجاوز 64 حرفاً")
+            .MaximumLength(64).WithMessage("NfcUid must not exceed 64 characters.")
             .When(x => !string.IsNullOrEmpty(x.NfcUid));
     }
 }

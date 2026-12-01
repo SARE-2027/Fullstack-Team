@@ -10,7 +10,7 @@ public abstract class AppException : Exception
     protected AppException(
         string message,
         int statusCode = 400,
-        string title = "خطأ في التطبيق",
+        string title = "Application error.",
         string? errorCode = null,
         IDictionary<string, string[]>? errors = null,
         Exception? innerException = null) : base(message, innerException)

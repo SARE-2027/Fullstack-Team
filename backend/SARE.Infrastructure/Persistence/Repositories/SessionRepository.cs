@@ -198,7 +198,7 @@ public class SessionRepository(AppDbContext db, TimeProvider? timeProvider = nul
             if (session.Status == SessionStatus.Open && await db.Sessions.AsNoTracking()
                 .AnyAsync(existing => existing.CartId == session.CartId && existing.Status == SessionStatus.Open, ct))
             {
-                throw new ConflictException($"العربة {session.CartId} لديها جلسة نشطة بالفعل");
+                throw new ConflictException($"Cart '{session.CartId}' already has an active session.");
             }
             throw;
         }

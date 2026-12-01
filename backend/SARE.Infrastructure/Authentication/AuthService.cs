@@ -34,7 +34,7 @@ public sealed class AuthService(
         var existingUser = await userManager.FindByEmailAsync(normalizedEmail);
         if (existingUser != null)
         {
-            throw new AuthException("User with this email already exists.");
+            throw new AuthException("User with this email already exists.", "EMAIL_ALREADY_EXISTS");
         }
 
         if (trimmedNfc is not null)
@@ -42,7 +42,7 @@ public sealed class AuthService(
             var nfcTaken = await dbContext.Users.AnyAsync(u => u.NfcUid == trimmedNfc, cancellationToken);
             if (nfcTaken)
             {
-                throw new AuthException("User with this NFC UID already exists.");
+                throw new AuthException("User with this NFC UID already exists.", "NFC_ALREADY_EXISTS");
             }
         }
 
@@ -61,7 +61,7 @@ public sealed class AuthService(
         if (!result.Succeeded)
         {
             var errors = string.Join(", ", result.Errors.Select(e => e.Description));
-            throw new AuthException($"Registration failed: {errors}");
+            throw new AuthException($"Registration failed: {errors}", "REGISTRATION_FAILED");
         }
 
         if (await roleManager.RoleExistsAsync(UserRoles.Customer))
@@ -71,7 +71,7 @@ public sealed class AuthService(
             {
                 await userManager.DeleteAsync(user);
                 var errors = string.Join(", ", roleResult.Errors.Select(e => e.Description));
-                throw new AuthException($"Registration failed while assigning role: {errors}");
+                throw new AuthException($"Registration failed while assigning role: {errors}", "REGISTRATION_FAILED");
             }
         }
 
@@ -84,19 +84,21 @@ public sealed class AuthService(
         var user = await userManager.FindByEmailAsync(request.Email.Trim().ToLowerInvariant());
         if (user == null || !user.IsActive)
         {
-            throw new AuthException("Invalid credentials.");
+            throw new UnauthorizedException("Invalid credentials.", "INVALID_CREDENTIALS");
         }
 
         if (await userManager.IsLockedOutAsync(user))
         {
-            throw new AuthException("Account is temporarily locked due to multiple failed login attempts. Try again later.");
+            throw new UnauthorizedException(
+                "Account is temporarily locked due to multiple failed login attempts. Try again later.",
+                "ACCOUNT_LOCKED");
         }
 
         var isPasswordValid = await userManager.CheckPasswordAsync(user, request.Password);
         if (!isPasswordValid)
         {
             await userManager.AccessFailedAsync(user);
-            throw new AuthException("Invalid credentials.");
+            throw new UnauthorizedException("Invalid credentials.", "INVALID_CREDENTIALS");
         }
 
         await userManager.ResetAccessFailedCountAsync(user);
@@ -110,12 +112,12 @@ public sealed class AuthService(
         var user = await dbContext.Users.FirstOrDefaultAsync(u => u.NfcUid == trimmedNfc, cancellationToken);
         if (user == null || !user.IsActive)
         {
-            throw new AuthException("Invalid NFC credentials or user is inactive.");
+            throw new UnauthorizedException("Invalid NFC credentials or user is inactive.", "INVALID_NFC_CREDENTIALS");
         }
 
         if (await userManager.IsLockedOutAsync(user))
         {
-            throw new AuthException("Account is temporarily locked.");
+            throw new UnauthorizedException("Account is temporarily locked.", "ACCOUNT_LOCKED");
         }
 
         var roles = await userManager.GetRolesAsync(user);
@@ -123,7 +125,9 @@ public sealed class AuthService(
                 string.Equals(r, UserRoles.Admin, StringComparison.OrdinalIgnoreCase)
                 || string.Equals(r, UserRoles.Staff, StringComparison.OrdinalIgnoreCase)))
         {
-            throw new AuthException("NFC login is not permitted for staff or administrator accounts.");
+            throw new UnauthorizedException(
+                "NFC login is not permitted for staff or administrator accounts.",
+                "NFC_LOGIN_FORBIDDEN");
         }
 
         return await CreateAuthResponseAsync(user, roles, cancellationToken);
@@ -136,13 +140,13 @@ public sealed class AuthService(
 
         if (!Guid.TryParse(userIdClaim, out var userId))
         {
-            throw new AuthException("Invalid access token.");
+            throw new UnauthorizedException("Invalid access token.", "INVALID_ACCESS_TOKEN");
         }
 
         var user = await userManager.FindByIdAsync(userId.ToString());
         if (user == null || !user.IsActive)
         {
-            throw new AuthException("User no longer exists or is inactive.");
+            throw new UnauthorizedException("User no longer exists or is inactive.", "USER_INACTIVE");
         }
 
         var now = UtcNow();
@@ -160,7 +164,7 @@ public sealed class AuthService(
 
         if (revokedRows == 0)
         {
-            throw new AuthException("Invalid or expired refresh token.");
+            throw new UnauthorizedException("Invalid or expired refresh token.", "INVALID_REFRESH_TOKEN");
         }
 
         var roles = await userManager.GetRolesAsync(user);
@@ -187,7 +191,7 @@ public sealed class AuthService(
         var user = await userManager.FindByIdAsync(userId.ToString());
         if (user == null)
         {
-            throw new AuthException("User not found.");
+            throw new NotFoundException("User not found.", "USER_NOT_FOUND");
         }
 
         var roles = await userManager.GetRolesAsync(user);
@@ -254,13 +258,13 @@ public sealed class AuthService(
         }
         catch (Exception ex) when (ex is SecurityTokenException or ArgumentException)
         {
-            throw new AuthException("Invalid access token.");
+            throw new UnauthorizedException("Invalid access token.", "INVALID_ACCESS_TOKEN");
         }
 
         if (securityToken is not JwtSecurityToken jwtSecurityToken ||
             !jwtSecurityToken.Header.Alg.Equals(SecurityAlgorithms.HmacSha256, StringComparison.InvariantCultureIgnoreCase))
         {
-            throw new AuthException("Invalid token signature algorithm.");
+            throw new UnauthorizedException("Invalid token signature algorithm.", "INVALID_ACCESS_TOKEN");
         }
 
         return principal;

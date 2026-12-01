@@ -64,14 +64,14 @@ public class SessionService(
             ?? throw new NotFoundException("Cart", request.CartId);
 
         if (cart.Status == CartStatus.Disabled)
-            throw new BusinessRuleException($"العربة {request.CartId} معطلة حالياً");
+            throw new BusinessRuleException($"Cart '{request.CartId}' is currently disabled.");
 
-        // 2. التأكد من عدم وجود جلسة نشطة على هذه السلة
+        // 2. Ensure the cart does not already have an active session
         var activeSession = await sessions.GetActiveByCartIdAsync(request.CartId, ct);
         if (activeSession is not null)
-            throw new ConflictException($"العربة {request.CartId} لديها جلسة نشطة بالفعل");
+            throw new ConflictException($"Cart '{request.CartId}' already has an active session.");
 
-        // 3. فحص كارت الـ NFC (إن وُجد) والوصول للمستخدم
+        // 3. Resolve optional user by UserId or NFC UID
         User? user = null;
         if (request.UserId.HasValue)
             user = await users.GetByIdAsync(request.UserId.Value, ct)
@@ -79,10 +79,10 @@ public class SessionService(
         if (!string.IsNullOrWhiteSpace(request.NfcUid))
         {
             user = await users.GetByNfcUidAsync(request.NfcUid, ct)
-                ?? throw new NotFoundException($"كارت الـ NFC ({request.NfcUid}) غير مسجل لأي مستخدم");
+                ?? throw new NotFoundException($"NFC card '{request.NfcUid}' is not registered to any user.");
 
         }
-        if (user is { IsActive: false }) throw new BusinessRuleException("حساب المستخدم معطل");
+        if (user is { IsActive: false }) throw new BusinessRuleException("User account is inactive.");
 
         // 4. إنشاء الجلسة الجديدة
         var now = UtcNow();
@@ -125,7 +125,7 @@ public class SessionService(
             ?? throw new NotFoundException("Cart", cartId);
 
         return await sessions.GetActiveSummaryByCartIdAsync(cartId, ct)
-            ?? throw new NotFoundException($"لا توجد جلسة نشطة للعربة {cartId} حالياً");
+            ?? throw new NotFoundException($"No active session found for cart '{cartId}'.");
     }
 
     public async Task<CartSummaryResponse> CloseSessionAsync(
@@ -140,14 +140,14 @@ public class SessionService(
                 throw new ValidationException(valResult.Errors);
         }
 
-        // 1. جلب الجلسة للتعديل؛ الإجمالي يُحسب من أسعار أصنافها المحفوظة
+        // 1. Load session for update; total is computed from saved line-item prices
         var session = await sessions.GetByIdAsync(sessionId, ct);
         if (session is null)
             throw new NotFoundException("Session", sessionId);
 
-        // 2. التحقق من أن الجلسة ما زالت مفتوحة
+        // 2. Ensure the session is still open
         if (session.Status != SessionStatus.Open)
-            throw new ConflictException($"الجلسة {sessionId} مغلقة بالفعل بحالة ({session.Status})");
+            throw new ConflictException($"Session '{sessionId}' is already closed with status '{session.Status}'.");
         if (await sessions.HasPendingChangesAsync(sessionId, ct))
             throw new ConflictException("Resolve pending movements and removal requests before closing.", "PENDING_CHANGES");
         if (session.LastMovementSequence > 0 && session.BasketWeightG.HasValue)
