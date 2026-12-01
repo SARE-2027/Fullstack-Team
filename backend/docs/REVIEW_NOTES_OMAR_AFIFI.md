@@ -1,12 +1,12 @@
 # Backend Hardening & Kiosk Contract Suggestions — Review Notes (Omar Afifi)
 
 > **To the Backend Team:**
-> While auditing and aligning the Flutter Kiosk (`frontend/sare_kiosk`) against the latest `/api/v1` and `/hubs/cart` backend updates, I spotted a few security, concurrency, and cross-stack contract edge cases and put together tested fixes on this **separate review branch (`refactor/backend-hardening-suggestions`)**.
+> While auditing and aligning the Flutter Kiosk (`frontend/sare_kiosk`) against the latest `/api/v1` and `/hubs/cart` backend updates, I spotted a few security, concurrency, and cross-stack contract edge cases and implemented tested fixes on a dedicated branch (`refactor/backend-hardening-suggestions`), merged into `main` as an isolated merge commit (`09f1009`).
 >
-> - **Nothing was pushed directly to `main`.**
-> - **No breaking DTO, route, or SignalR signature changes were introduced** — the Flutter Kiosk branch (`feature/kiosk-v1-signalr-alignment`) works cleanly even against unmodified `main`.
-> - Please review at your convenience: feel free to approve as-is, cherry-pick individual items, request adjustments, or close/drop anything that doesn't match your planned backend direction.
-> - You can delete this `REVIEW_NOTES_OMAR_AFIFI.md` file once reviewed (before or after merging).
+> - **Isolated & Easily Reviewable:** All backend changes are grouped cleanly in commit `7872d4a` / merge `09f1009`, completely separate from the Flutter Kiosk merge (`e432086`).
+> - **No breaking DTO, route, or SignalR signature changes were introduced** — the Flutter Kiosk works cleanly even if any backend item is adjusted or reverted (`git revert -m 1 09f1009`).
+> - Please review at your convenience: feel free to keep as-is, adjust anything to match your planned backend direction, or remove any piece you don't want.
+> - You can delete this `REVIEW_NOTES_OMAR_AFIFI.md` file once reviewed.
 
 ---
 
