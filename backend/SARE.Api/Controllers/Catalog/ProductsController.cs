@@ -24,19 +24,19 @@ public sealed class ProductsController(ProductService service) : ControllerBase
         Ok(await service.GetPublicByIdAsync(productId, cancellationToken));
 
     [HttpGet("manage")]
-    [Authorize(Policy = AuthorizationPolicies.CatalogRead)]
+    [Authorize(Policy = AuthorizationPolicies.Staff)]
     public async Task<ActionResult<PagedResponse<ProductResponse>>> GetManagedPage(
         [FromQuery] AdminProductQuery query, CancellationToken cancellationToken) =>
         Ok(await service.GetPageAsync(query, cancellationToken));
 
     [HttpGet("{productId:guid}/manage")]
-    [Authorize(Policy = AuthorizationPolicies.CatalogRead)]
+    [Authorize(Policy = AuthorizationPolicies.Staff)]
     public async Task<ActionResult<ProductDetailResponse>> GetManagedById(
         Guid productId, CancellationToken cancellationToken) =>
         Ok(await service.GetByIdAsync(productId, cancellationToken));
 
     [HttpPost]
-    [Authorize(Policy = AuthorizationPolicies.CatalogManage)]
+    [Authorize(Policy = AuthorizationPolicies.Admin)]
     public async Task<ActionResult<ProductResponse>> Create(
         [FromBody] ProductRequest request, CancellationToken cancellationToken)
     {
@@ -45,13 +45,13 @@ public sealed class ProductsController(ProductService service) : ControllerBase
     }
 
     [HttpPut("{productId:guid}")]
-    [Authorize(Policy = AuthorizationPolicies.CatalogManage)]
+    [Authorize(Policy = AuthorizationPolicies.Admin)]
     public async Task<ActionResult<ProductResponse>> Update(
         Guid productId, [FromBody] ProductRequest request, CancellationToken cancellationToken) =>
         Ok(await service.UpdateAsync(productId, request, cancellationToken));
 
     [HttpPatch("{productId:guid}/status")]
-    [Authorize(Policy = AuthorizationPolicies.CatalogManage)]
+    [Authorize(Policy = AuthorizationPolicies.Admin)]
     public async Task<ActionResult<ProductResponse>> SetStatus(
         Guid productId, [FromBody] ProductStatusRequest request, CancellationToken cancellationToken) =>
         Ok(await service.SetStatusAsync(productId, request, cancellationToken));

@@ -2,7 +2,7 @@
 
 Base route: `/api/v1/categories`.
 
-The five management endpoints require a valid JWT bearer token with the Identity `Admin` role. The existing lowercase `admin` development role is also accepted. Login and token issuance are available under `/api/v1/auth`.
+The managed read endpoints (`/manage`) require the `Staff` policy (`Staff` or `Admin` role); write endpoints (`POST`/`PUT`/`DELETE`) require the `Admin` policy (`Admin` role). Login and token issuance are available under `/api/v1/auth`.
 
 Users and guests can read categories through `GET /api/v1/categories` and `GET /api/v1/categories/{categoryId}`, without a token. All categories are readable, including empty categories, since the category model has no visibility/status field. Administrative product counts are returned by the `/manage` read routes.
 

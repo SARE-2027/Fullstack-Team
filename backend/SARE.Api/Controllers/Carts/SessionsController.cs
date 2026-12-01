@@ -8,7 +8,6 @@ namespace SARE.Api.Controllers.Carts;
 
 [ApiController]
 [Route("api/v1/sessions")]
-[Authorize(Policy = AuthorizationPolicies.Admin)]
 public sealed class SessionsController(
     ISessionService sessionService,
     ICartService cartService,
@@ -16,10 +15,12 @@ public sealed class SessionsController(
     ICurrentUserService currentUser) : ControllerBase
 {
     [HttpGet]
+    [Authorize(Policy = AuthorizationPolicies.Staff)]
     public async Task<ActionResult<IReadOnlyList<CartSummaryResponse>>> GetSessions(CancellationToken ct) =>
         Ok(await sessionService.GetSessionsAsync(ct));
 
     [HttpPost]
+    [Authorize(Policy = AuthorizationPolicies.Admin)]
     public async Task<IActionResult> StartSession(
         [FromBody] StartSessionRequest request,
         CancellationToken ct)
@@ -29,10 +30,12 @@ public sealed class SessionsController(
     }
 
     [HttpGet("{id:guid}")]
+    [Authorize(Policy = AuthorizationPolicies.Staff)]
     public async Task<IActionResult> GetSessionSummary(Guid id, CancellationToken ct) =>
         Ok(await sessionService.GetSessionSummaryAsync(id, ct));
 
     [HttpPost("{id:guid}/close")]
+    [Authorize(Policy = AuthorizationPolicies.Staff)]
     public async Task<IActionResult> CloseSession(
         Guid id,
         [FromBody] CloseSessionRequest? request,
@@ -40,12 +43,14 @@ public sealed class SessionsController(
         Ok(await sessionService.CloseSessionAsync(id, request, ct));
 
     [HttpPost("{sessionId:guid}/checkout")]
+    [Authorize(Policy = AuthorizationPolicies.Admin)]
     public async Task<ActionResult<CheckoutResponseDto>> Checkout(
         Guid sessionId,
         CancellationToken cancellationToken) =>
         Ok(await cartService.CheckoutSessionAsync(sessionId, cancellationToken));
 
     [HttpPost("{sessionId:guid}/movements")]
+    [Authorize(Policy = AuthorizationPolicies.Admin)]
     public async Task<ActionResult<CartMovementResult>> ReportMovement(
         Guid sessionId,
         [FromBody] CartMovementRequest request,
@@ -53,6 +58,7 @@ public sealed class SessionsController(
         Ok(await movements.ReportAsync(sessionId, request, ct));
 
     [HttpPost("{sessionId:guid}/exit-confirmation")]
+    [Authorize(Policy = AuthorizationPolicies.Admin)]
     public async Task<ActionResult<CartMovementResult>> ConfirmExit(
         Guid sessionId,
         [FromBody] ConfirmExitChoiceRequest request,
@@ -60,23 +66,27 @@ public sealed class SessionsController(
         Ok(await movements.ConfirmExitAsync(sessionId, request, ct));
 
     [HttpPost("{sessionId:guid}/staff-request")]
+    [Authorize(Policy = AuthorizationPolicies.Staff)]
     public async Task<ActionResult<CartMovementResult>> RequestStaff(
         Guid sessionId, CartAuditCommand request, CancellationToken ct) =>
         Ok(await movements.RequestStaffAsync(sessionId, request, ct));
 
     [HttpPost("{sessionId:guid}/audit/start")]
+    [Authorize(Policy = AuthorizationPolicies.Staff)]
     public async Task<ActionResult<CartMovementResult>> StartAudit(
         Guid sessionId, CartAuditCommand request, CancellationToken ct) =>
         Ok(await movements.ManageAuditAsync(sessionId, CartAuditAction.Start,
             currentUser.UserId.GetValueOrDefault(), request, ct));
 
     [HttpPost("{sessionId:guid}/audit/remove-item")]
+    [Authorize(Policy = AuthorizationPolicies.Staff)]
     public async Task<ActionResult<CartMovementResult>> RemoveAuditItem(
         Guid sessionId, CartAuditCommand request, CancellationToken ct) =>
         Ok(await movements.ManageAuditAsync(sessionId, CartAuditAction.RemoveItem,
             currentUser.UserId.GetValueOrDefault(), request, ct));
 
     [HttpPost("{sessionId:guid}/audit/commit")]
+    [Authorize(Policy = AuthorizationPolicies.Staff)]
     public async Task<ActionResult<CartMovementResult>> CommitAudit(
         Guid sessionId, CartAuditCommand request, CancellationToken ct) =>
         Ok(await movements.ManageAuditAsync(sessionId, CartAuditAction.Commit,

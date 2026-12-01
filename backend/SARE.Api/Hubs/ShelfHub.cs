@@ -45,14 +45,14 @@ public class ShelfHub(
     public Task<bool> GetShelfRegistrationOpen() =>
         registrationGate.IsOpenAsync(Context.ConnectionAborted);
 
-    [Authorize(Policy = AuthorizationPolicies.CatalogRead)]
+    [Authorize(Policy = AuthorizationPolicies.Staff)]
     public async Task JoinShelvesGroup()
     {
         Context.Items[ShelfAdminsJoinedKey] = true;
         await Groups.AddToGroupAsync(Context.ConnectionId, ShelfAdminsGroup);
     }
 
-    [Authorize(Policy = AuthorizationPolicies.CatalogRead)]
+    [Authorize(Policy = AuthorizationPolicies.Staff)]
     public async Task LeaveShelvesGroup()
     {
         Context.Items.Remove(ShelfAdminsJoinedKey);

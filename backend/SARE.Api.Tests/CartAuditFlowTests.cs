@@ -429,13 +429,13 @@ public sealed class CartAuditFlowTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task HttpAuditUsesAdminIdentityAndStaffRoleCannotOpenIt()
+    public async Task HttpAuditAllowsStaffAndAdminAndBlocksCustomer()
     {
         using var client = _factory.CreateClient();
         var root = $"/api/v1/sessions/{_session}";
-        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", _factory.CreateToken("staff"));
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", _factory.CreateToken("customer"));
         Assert.Equal(HttpStatusCode.Forbidden, (await client.PostAsJsonAsync($"{root}/audit/start", await CommandAsync())).StatusCode);
-        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", _factory.CreateToken());
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", _factory.CreateToken("staff"));
         Assert.Equal(HttpStatusCode.OK, (await client.PostAsJsonAsync($"{root}/staff-request", await CommandAsync())).StatusCode);
         var start = await client.PostAsJsonAsync($"{root}/audit/start", await CommandAsync());
         Assert.Equal(HttpStatusCode.OK, start.StatusCode);

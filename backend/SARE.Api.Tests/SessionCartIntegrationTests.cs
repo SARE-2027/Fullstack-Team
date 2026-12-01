@@ -52,9 +52,9 @@ public sealed class SessionCartIntegrationTests : IAsyncLifetime
     [Theory]
     [InlineData(null, HttpStatusCode.Unauthorized)]
     [InlineData("Customer", HttpStatusCode.Forbidden)]
-    [InlineData("Staff", HttpStatusCode.Forbidden)]
+    [InlineData("Staff", HttpStatusCode.OK)]
     [InlineData("Admin", HttpStatusCode.OK)]
-    public async Task OnlyAdminsCanLoadAllSessions(string? role, HttpStatusCode expected)
+    public async Task StaffAndAdminsCanLoadAllSessions(string? role, HttpStatusCode expected)
     {
         _client.DefaultRequestHeaders.Authorization = role is not null
             ? new AuthenticationHeaderValue("Bearer", _factory.CreateToken(role))
@@ -287,9 +287,9 @@ public sealed class SessionCartIntegrationTests : IAsyncLifetime
     [Theory]
     [InlineData(null, false)]
     [InlineData("Customer", false)]
-    [InlineData("Staff", false)]
+    [InlineData("Staff", true)]
     [InlineData("Admin", true)]
-    public async Task AllSessionsSubscriptionRequiresAdmin(string? role, bool allowed)
+    public async Task AllSessionsSubscriptionRequiresStaffOrAdmin(string? role, bool allowed)
     {
         await using var hub = CreateHub(role);
         await hub.StartAsync();
@@ -420,9 +420,12 @@ public sealed class SessionCartIntegrationTests : IAsyncLifetime
             Assert.Equal(HttpStatusCode.Unauthorized, (await _client.PatchAsJsonAsync($"/api/v1/carts/{CartId}/telemetry", new UpdateCartTelemetryRequest(90, null))).StatusCode);
         }
         _client.DefaultRequestHeaders.Remove("X-Cart-Token");
-        _client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", _factory.CreateToken("Staff"));
+        _client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", _factory.CreateToken("Customer"));
         Assert.Equal(HttpStatusCode.Forbidden, (await _client.GetAsync($"/api/v1/sessions/{session.SessionId}")).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await _client.GetAsync($"/api/v1/carts/{CartId}/session")).StatusCode);
+        _client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", _factory.CreateToken("Staff"));
+        Assert.Equal(HttpStatusCode.OK, (await _client.GetAsync($"/api/v1/sessions/{session.SessionId}")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await _client.GetAsync($"/api/v1/carts/{CartId}/session")).StatusCode);
     }
 
     [Fact]

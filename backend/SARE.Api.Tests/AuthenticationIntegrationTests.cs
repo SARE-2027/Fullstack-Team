@@ -58,15 +58,17 @@ public sealed class AuthenticationIntegrationTests : IAsyncLifetime
     }
 
     [Theory]
-    [InlineData(UserRoles.Admin, HttpStatusCode.OK)]
+    [InlineData(UserRoles.Admin, HttpStatusCode.Created)]
     [InlineData(UserRoles.Staff, HttpStatusCode.Forbidden)]
-    public async Task IdentityRoleTokensCanAccessTheCorrectCatalogRoutes(string role, HttpStatusCode managementStatus)
+    public async Task IdentityRoleTokensCanAccessTheCorrectCatalogRoutes(string role, HttpStatusCode createStatus)
     {
         var auth = await CreateRoleUserAsync(role);
         SetToken(auth.AccessToken);
         Assert.Equal(HttpStatusCode.OK, (await _client.GetAsync("/api/v1/products/manage")).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await _client.GetAsync("/api/v1/dashboard/summary")).StatusCode);
-        Assert.Equal(managementStatus, (await _client.GetAsync("/api/v1/categories/manage")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await _client.GetAsync("/api/v1/categories/manage")).StatusCode);
+        Assert.Equal(createStatus,
+            (await _client.PostAsJsonAsync("/api/v1/categories", new CategoryRequest("مشروبات", "Drinks"))).StatusCode);
     }
 
 

@@ -30,7 +30,7 @@ SignalR endpoint: `/hubs/shelf`.
 | Method | Policy | Role |
 | --- | --- | --- |
 | `SetShelfRegistrationOpen(bool open)` / `GetShelfRegistrationOpen()` | `Admin` | فتح/إغلاق بوابة تسجيل الرفوف الجديدة |
-| `JoinShelvesGroup()` / `LeaveShelvesGroup()` | `CatalogRead` (`Admin`, `Staff`) | الاشتراك في بث التحديثات والتنبيهات اللحظية لكل الرفوف |
+| `JoinShelvesGroup()` / `LeaveShelvesGroup()` | `Staff` (`Admin`, `Staff`) | الاشتراك في بث التحديثات والتنبيهات اللحظية لكل الرفوف |
 
 ## 3. أحداث البث اللحظية للداشبورد (Server -> Clients)
 

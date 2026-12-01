@@ -25,7 +25,7 @@ are HTTP only; the administrator's SignalR connection subscribes to updates.
 - `staffRequestedAt`, `staffRequestReason` and `audit` travel in every full session.
   The audit includes its ID, initiating administrator,
   last stable weight, scanned pieces with names/prices, and draft total.
-- Admins invoke `JoinSessionsGroup`; initially/reconnecting they fetch `GET /api/v1/sessions`.
+- Staff/Admins invoke `JoinSessionsGroup`; initially/reconnecting they fetch `GET /api/v1/sessions`.
   Derive the open help queue and UI notifications from these session states. There
   is no separate durable notification stream or backend-generated toast text.
 
@@ -72,15 +72,15 @@ for the active recount; the completed audit remains stored for review.
 | Transport / operation | Caller | Extra fields / effect |
 | --- | --- | --- |
 | Hub RequestStaff(sessionId, command) | Joined device bound to this session | Optional reason (max 200); records help request and freezes accounting. |
-| HTTP POST audit/start | Admin JWT | Requires NeedsStaff; creates an empty draft. Start **before** removing goods. |
-| HTTP POST audit/remove-item | Admin JWT | auditId and auditItemId; removes a mistaken scan from the draft. Fresh final weight required afterward. |
-| HTTP POST audit/commit | Admin JWT | auditId; validates the final stable weight and atomically replaces the invoice with the reviewed draft. |
+| HTTP POST audit/start | Staff / Admin JWT | Requires NeedsStaff; creates an empty draft. Start **before** removing goods. |
+| HTTP POST audit/remove-item | Staff / Admin JWT | auditId and auditItemId; removes a mistaken scan from the draft. Fresh final weight required afterward. |
+| HTTP POST audit/commit | Staff / Admin JWT | auditId; validates the final stable weight and atomically replaces the invoice with the reviewed draft. |
 
-Admin endpoints are under `/api/v1/sessions/{sessionId}`:
+Operational audit endpoints are under `/api/v1/sessions/{sessionId}`:
 `POST staff-request`, `POST audit/start`,
 `POST audit/remove-item`, `POST audit/commit`.
-All require the Admin policy. JWT identity is recorded by the server; no body field
-can impersonate an administrator. Device-only callers cannot start/approve a recount.
+All require the `Staff` policy (`Staff` or `Admin`). JWT identity is recorded by the server; no body field
+can impersonate a staff member. Device-only callers cannot start/approve a recount.
 
 ## Employee procedure and device reports
 

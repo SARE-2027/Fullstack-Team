@@ -15,7 +15,7 @@ This feature adds product management, customer browsing, staff inspection, and p
 | PATCH | `/api/v1/products/{productId}/status` | Admin | Activate or deactivate a product. |
 | GET | `/api/v1/dashboard/products/summary` | Staff and admin | Product statistics for dashboards. |
 
-Policies are defined in `AuthorizationPolicies`: `CatalogRead` permits staff/admin operational reads; `CatalogManage` permits admin management. New roles must be explicitly granted access in the policies. Customers can use the public product routes. Unauthenticated access to protected routes returns `401`; authenticated users without the required permission receive `403`.
+Policies are defined in `AuthorizationPolicies`: `Staff` permits staff/admin operational reads and store operations; `Admin` permits administrative mutations and configuration. Customers can use the public product routes. Unauthenticated access to protected routes returns `401`; authenticated users without the required permission receive `403`.
 
 ## Create and update
 

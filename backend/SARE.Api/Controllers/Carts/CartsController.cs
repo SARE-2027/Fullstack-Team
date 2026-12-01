@@ -23,23 +23,23 @@ public sealed class CartsController(
     }
 
     [HttpGet]
-    [Authorize(Policy = AuthorizationPolicies.Admin)]
+    [Authorize(Policy = AuthorizationPolicies.Staff)]
     public async Task<ActionResult<IReadOnlyList<CartFleetItemResponse>>> List(CancellationToken ct) =>
         Ok(await service.GetCartsAsync(ct));
 
     [HttpGet("{cartId}")]
-    [Authorize(Policy = AuthorizationPolicies.Admin)]
+    [Authorize(Policy = AuthorizationPolicies.Staff)]
     public async Task<ActionResult<CartFleetItemResponse>> Get(string cartId, CancellationToken ct) =>
         Ok(await service.GetCartSummaryAsync(cartId, ct));
 
     [HttpPatch("{cartId}/status")]
-    [Authorize(Policy = AuthorizationPolicies.Admin)]
+    [Authorize(Policy = AuthorizationPolicies.Staff)]
     public async Task<ActionResult<CartFleetItemResponse>> UpdateStatus(
         string cartId, [FromBody] UpdateCartStatusRequest request, CancellationToken ct) =>
         Ok(await service.UpdateCartStatusAsync(cartId, request, ct));
 
     [HttpGet("{cartId}/session")]
-    [Authorize(Policy = AuthorizationPolicies.Admin)]
+    [Authorize(Policy = AuthorizationPolicies.Staff)]
     public async Task<ActionResult<CartSummaryResponse>> GetActiveSession(
         string cartId, CancellationToken ct) =>
         Ok(await sessionService.GetActiveSessionByCartIdAsync(cartId, ct));

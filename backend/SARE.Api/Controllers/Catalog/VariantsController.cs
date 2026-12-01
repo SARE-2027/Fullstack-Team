@@ -42,37 +42,37 @@ public sealed class VariantsController(ProductVariantService service) : Controll
         Ok(await service.GetPublicForProductAsync(productId, query, ct));
 
     [HttpGet("variants/manage")]
-    [Authorize(Policy = AuthorizationPolicies.CatalogRead)]
+    [Authorize(Policy = AuthorizationPolicies.Staff)]
     public async Task<ActionResult<PagedResponse<ProductVariantResponse>>> GetManagedPage(
         [FromQuery] AdminVariantQuery query, CancellationToken ct) =>
         Ok(await service.GetPageAsync(query, ct));
 
     [HttpGet("variants/{variantId:guid}/manage")]
-    [Authorize(Policy = AuthorizationPolicies.CatalogRead)]
+    [Authorize(Policy = AuthorizationPolicies.Staff)]
     public async Task<ActionResult<ProductVariantResponse>> GetManagedById(
         Guid variantId, CancellationToken ct) =>
         Ok(await service.GetByIdAsync(variantId, ct));
 
     [HttpGet("variants/by-barcode/{barcode}/manage")]
-    [Authorize(Policy = AuthorizationPolicies.CatalogRead)]
+    [Authorize(Policy = AuthorizationPolicies.Staff)]
     public async Task<ActionResult<ProductVariantResponse>> GetManagedByBarcode(
         [FromRoute] string barcode, CancellationToken ct) =>
         Ok(await service.GetByBarcodeAsync(barcode, ct));
 
     [HttpGet("variants/by-barcode/manage")]
-    [Authorize(Policy = AuthorizationPolicies.CatalogRead)]
+    [Authorize(Policy = AuthorizationPolicies.Staff)]
     public async Task<ActionResult<ProductVariantResponse>> LookupManaged(
         [FromQuery] string barcode, CancellationToken ct) =>
         Ok(await service.GetByBarcodeAsync(barcode, ct));
 
     [HttpGet("products/{productId:guid}/variants/manage")]
-    [Authorize(Policy = AuthorizationPolicies.CatalogRead)]
+    [Authorize(Policy = AuthorizationPolicies.Staff)]
     public async Task<ActionResult<PagedResponse<ProductVariantResponse>>> GetManagedForProduct(
         Guid productId, [FromQuery] AdminVariantQuery query, CancellationToken ct) =>
         Ok(await service.GetForProductAsync(productId, query, ct));
 
     [HttpPost("products/{productId:guid}/variants")]
-    [Authorize(Policy = AuthorizationPolicies.CatalogManage)]
+    [Authorize(Policy = AuthorizationPolicies.Admin)]
     public async Task<ActionResult<ProductVariantResponse>> Create(
         Guid productId, VariantRequest request, CancellationToken ct)
     {
@@ -81,13 +81,13 @@ public sealed class VariantsController(ProductVariantService service) : Controll
     }
 
     [HttpPut("products/{productId:guid}/variants/{variantId:guid}")]
-    [Authorize(Policy = AuthorizationPolicies.CatalogManage)]
+    [Authorize(Policy = AuthorizationPolicies.Admin)]
     public async Task<ActionResult<ProductVariantResponse>> Update(
         Guid productId, Guid variantId, VariantRequest request, CancellationToken ct) =>
         Ok(await service.UpdateAsync(productId, variantId, request, ct));
 
     [HttpPatch("products/{productId:guid}/variants/{variantId:guid}/status")]
-    [Authorize(Policy = AuthorizationPolicies.CatalogManage)]
+    [Authorize(Policy = AuthorizationPolicies.Admin)]
     public async Task<ActionResult<ProductVariantResponse>> SetStatus(
         Guid productId, Guid variantId, VariantStatusRequest request, CancellationToken ct) =>
         Ok(await service.SetStatusAsync(productId, variantId, request, ct));

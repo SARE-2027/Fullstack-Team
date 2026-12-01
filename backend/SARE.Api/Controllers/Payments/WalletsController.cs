@@ -34,7 +34,7 @@ public sealed class WalletsController(
     }
 
     [HttpGet("{userId:guid}")]
-    [Authorize(Policy = AuthorizationPolicies.CatalogRead)]
+    [Authorize(Policy = AuthorizationPolicies.Staff)]
     public async Task<ActionResult<WalletResponse>> GetUserWallet(
         Guid userId,
         [FromQuery] int limit = 25,
@@ -42,7 +42,7 @@ public sealed class WalletsController(
         Ok(await walletService.GetWalletAsync(userId, limit, ct));
 
     [HttpPost("{userId:guid}/topup")]
-    [Authorize(Policy = AuthorizationPolicies.CatalogRead)]
+    [Authorize(Policy = AuthorizationPolicies.Staff)]
     public async Task<ActionResult<WalletResponse>> AdminCashTopUp(
         Guid userId,
         [FromBody] AdminWalletTopUpRequest request,

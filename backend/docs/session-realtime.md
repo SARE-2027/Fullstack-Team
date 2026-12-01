@@ -6,13 +6,13 @@ HTTP individual-session routes require a device token or permitted Admin/Staff J
 
 ## Load the initial state
 
-`GET /api/v1/sessions` requires an **Admin** JWT. It returns an array of all sessions
+`GET /api/v1/sessions` requires a **Staff or Admin** JWT (`Staff` policy). It returns an array of all sessions
 across all carts, including closed and abandoned sessions, newest first. This is
 an unpaged endpoint for loading the current session collection in one request.
 Session metadata, user names, and active invoice items are read together in one
 database query; there is no query per session or per item.
 
-`GET /api/v1/sessions/{sessionId}` and `GET /api/v1/carts/{cartId}/session` both require an **Admin** JWT and return
+`GET /api/v1/sessions/{sessionId}` and `GET /api/v1/carts/{cartId}/session` both require a **Staff or Admin** JWT (`Staff` policy) and return
 the same `CartSummaryResponse` for an individual session. Both HTTP start routes
 and the hub start/close/join methods also use that session contract. Movement
 acknowledgements keep their operation-result envelope, with the same full DTO
@@ -92,7 +92,7 @@ complete session DTO with all its active items, matching the HTTP response.
 
 | Client | Subscribe | Receives |
 | --- | --- | --- |
-| Admin | `JoinSessionsGroup()` with an Admin JWT | Changes to every session. |
+| Staff / Admin | `JoinSessionsGroup()` with a Staff/Admin JWT | Changes to every session. |
 | Cart client | `JoinCartGroup(cartId, hardwareToken)` | Changes to that cart's sessions only. |
 
 `LeaveSessionsGroup()` and `LeaveCartGroup(cartId)` unsubscribe. Anonymous users,

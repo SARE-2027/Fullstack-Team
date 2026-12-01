@@ -16,7 +16,7 @@ Base: `/api/v1/products/{productId}/options`.
 | PUT | `/{optionId}/values/{valueId}` | Replace both values. |
 | DELETE | `/{optionId}/values/{valueId}` | Delete an unused value. |
 
-Public reads expose options/values used by active variants of an available product. Managed reads (`/manage`) require `CatalogRead` (staff/admin) and include all options/values. All writes require the `CatalogManage` policy (admin).
+Public reads expose options/values used by active variants of an available product. Managed reads (`/manage`) require the `Staff` policy (staff/admin) and include all options/values. All writes require the `Admin` policy (admin).
 
 Product lists/details already include options and their values. Variant reads include the same permitted choices with `selectedValueId` per option, so opening a variant directly does not require a separate options request. These focused GET routes remain available for refreshing option editors. Variant associations are updated through variant POST/PUT with `optionValueIds`.
 

@@ -235,12 +235,12 @@ public sealed class CategoriesEndpointsTests : IAsyncLifetime
     }
 
     [Theory]
-    [InlineData("staff")]
-    [InlineData("customer")]
-    public async Task NonAdminUsersAreForbidden(string role)
+    [InlineData("staff", HttpStatusCode.OK)]
+    [InlineData("customer", HttpStatusCode.Forbidden)]
+    public async Task NonAdminUsersCannotWriteAndOnlyStaffCanReadManagedCategories(string role, HttpStatusCode managedReadStatus)
     {
         _client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", _factory.CreateToken(role));
-        Assert.Equal(HttpStatusCode.Forbidden, (await _client.GetAsync(ManageRoute)).StatusCode);
+        Assert.Equal(managedReadStatus, (await _client.GetAsync(ManageRoute)).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden,
             (await _client.PostAsJsonAsync(Route, new CategoryRequest("مشروبات", "Drinks"))).StatusCode);
     }

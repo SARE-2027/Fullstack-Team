@@ -51,8 +51,8 @@ These use the connection's JWT and do not require a device join. Configure
 
 | Method | Arguments | Policy and result |
 | --- | --- | --- |
-| JoinSessionsGroup | None. | Admin; subscribes to SessionUpdated for all carts. Initial collection: GET /api/v1/sessions. |
-| LeaveSessionsGroup | None. | Admin; unsubscribes from all-session updates. |
+| JoinSessionsGroup | None. | Staff/Admin (`Staff` policy); subscribes to SessionUpdated for all carts. Initial collection: GET /api/v1/sessions. |
+| LeaveSessionsGroup | None. | Staff/Admin (`Staff` policy); unsubscribes from all-session updates. |
 | SetCartRegistrationOpen | open (bool). | Admin; opens/closes anonymous RegisterCart and returns the new state. In-memory, closed by default. |
 | GetCartRegistrationOpen | None. | Admin; returns whether RegisterCart is currently open. |
 

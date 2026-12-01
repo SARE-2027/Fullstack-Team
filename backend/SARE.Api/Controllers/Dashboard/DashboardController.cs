@@ -11,7 +11,7 @@ namespace SARE.Api.Controllers.Dashboard;
 
 [ApiController]
 [Route("api/v1/dashboard")]
-[Authorize(Policy = AuthorizationPolicies.CatalogRead)]
+[Authorize(Policy = AuthorizationPolicies.Staff)]
 public sealed class DashboardController(
     CatalogDashboardService service,
     ProductService products,

@@ -140,15 +140,20 @@ public sealed class CartFleetAndTelemetryTests : IAsyncLifetime
         Assert.Equal(created.CartId, single.CartId);
         Assert.Equal(session.SessionId, single.ActiveSessionId);
 
-        // 5. Staff can read dashboard summary, but cannot hit admin cart endpoints
+        // 5. Staff can read fleet & dashboard summary, but cannot provision new carts; Customer is forbidden
         AuthorizeAs(UserRoles.Staff);
-        Assert.Equal(HttpStatusCode.Forbidden, (await _client.GetAsync("/api/v1/carts")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await _client.GetAsync("/api/v1/carts")).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await _client.PostAsJsonAsync("/api/v1/carts", new CreateCartRequest("2.0.0"))).StatusCode);
         var dashboard = (await _client.GetFromJsonAsync<CartDashboardSummaryResponse>("/api/v1/dashboard/carts/summary"))!;
         Assert.Equal(1, dashboard.Total);
         Assert.Equal(1, dashboard.Active);
         Assert.Equal(1, dashboard.Online);
         Assert.Equal(1, dashboard.InUse);
         Assert.Equal(0, dashboard.LowBattery);
+
+        AuthorizeAs(UserRoles.Customer);
+        Assert.Equal(HttpStatusCode.Forbidden, (await _client.GetAsync("/api/v1/carts")).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await _client.GetAsync("/api/v1/dashboard/carts/summary")).StatusCode);
     }
 
     [Fact]

@@ -94,17 +94,17 @@ public sealed class PaymentsController(
 
     // Cashier queue operations
     [HttpGet("payments/pending")]
-    [Authorize(Policy = AuthorizationPolicies.CatalogRead)]
+    [Authorize(Policy = AuthorizationPolicies.Staff)]
     public async Task<ActionResult<IReadOnlyList<CashierQueueItemResponse>>> GetPendingQueue(CancellationToken ct) =>
         Ok(await paymentService.GetCashierPendingQueueAsync(ct));
 
     [HttpGet("payments/by-reference/{referenceCode}")]
-    [Authorize(Policy = AuthorizationPolicies.CatalogRead)]
+    [Authorize(Policy = AuthorizationPolicies.Staff)]
     public async Task<ActionResult<CashierQueueItemResponse>> GetByReference(string referenceCode, CancellationToken ct) =>
         Ok(await paymentService.GetCashierPaymentByReferenceAsync(referenceCode, ct));
 
     [HttpPost("payments/{paymentId:guid}/confirm")]
-    [Authorize(Policy = AuthorizationPolicies.CatalogRead)]
+    [Authorize(Policy = AuthorizationPolicies.Staff)]
     public async Task<ActionResult<PaymentTransactionResponse>> Confirm(
         Guid paymentId,
         [FromBody] StaffPaymentDecisionRequest? request,
@@ -113,7 +113,7 @@ public sealed class PaymentsController(
             paymentId, currentUser.UserId.GetValueOrDefault(), request, ct));
 
     [HttpPost("payments/{paymentId:guid}/reject")]
-    [Authorize(Policy = AuthorizationPolicies.CatalogRead)]
+    [Authorize(Policy = AuthorizationPolicies.Staff)]
     public async Task<ActionResult<PaymentTransactionResponse>> Reject(
         Guid paymentId,
         [FromBody] StaffPaymentDecisionRequest? request,

@@ -24,13 +24,13 @@ public sealed class CategoriesController(CategoryService service) : ControllerBa
         Ok(await service.GetPublicByIdAsync(categoryId, cancellationToken));
 
     [HttpGet("manage")]
-    [Authorize(Policy = AuthorizationPolicies.Admin)]
+    [Authorize(Policy = AuthorizationPolicies.Staff)]
     public async Task<ActionResult<PagedResponse<CategoryResponse>>> GetManagedPage(
         [FromQuery] CategoryQuery query, CancellationToken cancellationToken) =>
         Ok(await service.GetPageAsync(query, cancellationToken));
 
     [HttpGet("{categoryId:guid}/manage")]
-    [Authorize(Policy = AuthorizationPolicies.Admin)]
+    [Authorize(Policy = AuthorizationPolicies.Staff)]
     public async Task<ActionResult<CategoryResponse>> GetManagedById(
         Guid categoryId, CancellationToken cancellationToken) =>
         Ok(await service.GetByIdAsync(categoryId, cancellationToken));

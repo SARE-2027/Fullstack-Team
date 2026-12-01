@@ -54,25 +54,25 @@ public class CartHub(
     [Authorize(Policy = AuthorizationPolicies.Admin)]
     public bool GetCartRegistrationOpen() => registrationGate.IsOpen;
 
-    [Authorize(Policy = AuthorizationPolicies.Admin)]
+    [Authorize(Policy = AuthorizationPolicies.Staff)]
     public Task JoinSessionsGroup()
     {
         return Groups.AddToGroupAsync(Context.ConnectionId, SessionAdminsGroup);
     }
 
-    [Authorize(Policy = AuthorizationPolicies.Admin)]
+    [Authorize(Policy = AuthorizationPolicies.Staff)]
     public Task LeaveSessionsGroup()
     {
         return Groups.RemoveFromGroupAsync(Context.ConnectionId, SessionAdminsGroup);
     }
 
-    [Authorize(Policy = AuthorizationPolicies.CatalogRead)]
+    [Authorize(Policy = AuthorizationPolicies.Staff)]
     public Task JoinCashierQueueGroup()
     {
         return Groups.AddToGroupAsync(Context.ConnectionId, CashierQueueGroup);
     }
 
-    [Authorize(Policy = AuthorizationPolicies.CatalogRead)]
+    [Authorize(Policy = AuthorizationPolicies.Staff)]
     public Task LeaveCashierQueueGroup()
     {
         return Groups.RemoveFromGroupAsync(Context.ConnectionId, CashierQueueGroup);
@@ -100,8 +100,8 @@ public class CartHub(
             await LeaveCartGroup(connection.CartId);
 
         await Groups.AddToGroupAsync(Context.ConnectionId, $"cart_{cartId}");
-        // Admins receive SessionUpdated through JoinSessionsGroup, avoiding overlapping recipients.
-        if (Context.User?.IsInRole(UserRoles.Admin) != true)
+        // Staff and admins receive SessionUpdated through JoinSessionsGroup, avoiding overlapping recipients.
+        if (Context.User?.IsInRole(UserRoles.Admin) != true && Context.User?.IsInRole(UserRoles.Staff) != true)
         {
             await Groups.AddToGroupAsync(Context.ConnectionId, SessionCartGroup(cartId));
         }

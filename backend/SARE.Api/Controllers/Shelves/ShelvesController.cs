@@ -20,13 +20,13 @@ public sealed class ShelvesController(IShelfService service) : ControllerBase
         StatusCode(StatusCodes.Status201Created, await service.RegisterShelfAsync(request, ct));
 
     [HttpGet]
-    [Authorize(Policy = AuthorizationPolicies.CatalogRead)]
+    [Authorize(Policy = AuthorizationPolicies.Staff)]
     public async Task<ActionResult<PagedResponse<ShelfSummaryResponse>>> List(
         [FromQuery] ShelfQuery query, CancellationToken ct) =>
         Ok(await service.GetShelvesAsync(query, ct));
 
     [HttpGet("{shelfId}")]
-    [Authorize(Policy = AuthorizationPolicies.CatalogRead)]
+    [Authorize(Policy = AuthorizationPolicies.Staff)]
     public async Task<ActionResult<ShelfSummaryResponse>> Get(string shelfId, CancellationToken ct) =>
         Ok(await service.GetShelfSummaryAsync(shelfId, ct));
 
@@ -37,25 +37,25 @@ public sealed class ShelvesController(IShelfService service) : ControllerBase
         Ok(await service.AssignVariantAsync(shelfId, request, ct));
 
     [HttpPatch("{shelfId}/status")]
-    [Authorize(Policy = AuthorizationPolicies.CatalogRead)]
+    [Authorize(Policy = AuthorizationPolicies.Staff)]
     public async Task<ActionResult<ShelfSummaryResponse>> UpdateStatus(
         string shelfId, [FromBody] UpdateShelfStatusRequest request, CancellationToken ct) =>
         Ok(await service.UpdateStatusAsync(shelfId, request, ct));
 
     [HttpPost("{shelfId}/reconcile")]
-    [Authorize(Policy = AuthorizationPolicies.CatalogRead)]
+    [Authorize(Policy = AuthorizationPolicies.Staff)]
     public async Task<ActionResult<ShelfSummaryResponse>> Reconcile(
         string shelfId, [FromQuery] bool includeOverduePickups = false, CancellationToken ct = default) =>
         Ok(await service.ReconcileShelfAsync(shelfId, includeOverduePickups, ct));
 
     [HttpPost("{shelfId}/movements/{movementId:guid}/resolve")]
-    [Authorize(Policy = AuthorizationPolicies.CatalogRead)]
+    [Authorize(Policy = AuthorizationPolicies.Staff)]
     public async Task<ActionResult<ShelfSummaryResponse>> ResolveMovement(
         string shelfId, Guid movementId, CancellationToken ct) =>
         Ok(await service.ResolveMovementAsync(shelfId, movementId, ct));
 
     [HttpGet("{shelfId}/movements")]
-    [Authorize(Policy = AuthorizationPolicies.CatalogRead)]
+    [Authorize(Policy = AuthorizationPolicies.Staff)]
     public async Task<ActionResult<IReadOnlyList<ShelfMovementResponse>>> Movements(
         string shelfId, [FromQuery] bool pendingOnly = false, [FromQuery] bool overdueOnly = false,
         [FromQuery] int limit = 100, CancellationToken ct = default) =>

@@ -506,8 +506,10 @@ public sealed class CartMovementProcessingTests : IAsyncLifetime
         using var admin = _factory.CreateClient();
         var route = $"/api/v1/sessions/{_sessionId}/audit/start";
         Assert.Equal(HttpStatusCode.Unauthorized, (await admin.PostAsJsonAsync(route, request)).StatusCode);
-        admin.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", _factory.CreateToken("staff"));
+        admin.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", _factory.CreateToken("customer"));
         Assert.Equal(HttpStatusCode.Forbidden, (await admin.PostAsJsonAsync(route, request)).StatusCode);
+        admin.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", _factory.CreateToken("staff"));
+        Assert.Equal(HttpStatusCode.Conflict, (await admin.PostAsJsonAsync(route, request)).StatusCode);
         admin.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", _factory.CreateToken());
         Assert.Equal(HttpStatusCode.Conflict, (await admin.PostAsJsonAsync(route, request)).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await admin.PostAsJsonAsync(
@@ -571,13 +573,16 @@ public sealed class CartMovementProcessingTests : IAsyncLifetime
         await _factory.InDatabaseAsync(async db => { Assert.Empty(await db.CartEventReceipts.ToListAsync()); Assert.Empty(await db.SessionItems.ToListAsync()); });
     }
     [Fact]
-    public async Task HttpBoundaryRequiresAdminForSessionReadsAndMutations()
+    public async Task HttpBoundaryRequiresStaffForReadsAndAdminForManualMovements()
     {
         using var client = _factory.CreateClient();
         Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync($"/api/v1/sessions/{_sessionId}")).StatusCode);
-        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", _factory.CreateToken("staff"));
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", _factory.CreateToken("customer"));
         Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync($"/api/v1/sessions/{_sessionId}")).StatusCode);
         var request = Request([Scan("A")]);
+        Assert.Equal(HttpStatusCode.Forbidden, (await client.PostAsJsonAsync($"/api/v1/sessions/{_sessionId}/movements", request)).StatusCode);
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", _factory.CreateToken("staff"));
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync($"/api/v1/sessions/{_sessionId}")).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await client.PostAsJsonAsync($"/api/v1/sessions/{_sessionId}/movements", request)).StatusCode);
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", _factory.CreateToken("admin"));
         Assert.Equal(HttpStatusCode.OK, (await client.GetAsync($"/api/v1/sessions/{_sessionId}")).StatusCode);

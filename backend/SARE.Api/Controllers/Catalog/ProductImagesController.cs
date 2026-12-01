@@ -25,7 +25,7 @@ public sealed class ProductImagesController(
     }
 
     [HttpPost("products/{productId:guid}/image")]
-    [Authorize(Policy = AuthorizationPolicies.CatalogManage)]
+    [Authorize(Policy = AuthorizationPolicies.Admin)]
     [RequestSizeLimit(6 * 1024 * 1024)]
     [RequestFormLimits(MultipartBodyLengthLimit = 6 * 1024 * 1024)]
     public async Task<ActionResult<ProductResponse>> Upload(
@@ -38,7 +38,7 @@ public sealed class ProductImagesController(
     }
 
     [HttpDelete("products/{productId:guid}/image")]
-    [Authorize(Policy = AuthorizationPolicies.CatalogManage)]
+    [Authorize(Policy = AuthorizationPolicies.Admin)]
     public async Task<IActionResult> Delete(Guid productId, CancellationToken cancellationToken)
     {
         await service.DeleteAsync(productId, cancellationToken);

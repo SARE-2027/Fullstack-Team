@@ -91,8 +91,8 @@ const session = await connection.invoke(
 كل عمليات العربات تحت `/api/v1/carts`:
 
 - `POST /api/v1/carts`: تسجيل عربة جديدة يدويًا (`Admin`).
-- `GET /api/v1/carts`: عرض أسطول العربات مع فلاتر (`status`, `onlineOnly`, `lowBatteryOnly`, `hasOpenSession`, `search`).
-- `GET /api/v1/carts/{cartId}`: تفاصيل عربة واحدة.
-- `PATCH /api/v1/carts/{cartId}/status`: تغيير حالة العربة (`Active` / `Disabled` / `Maintenance`).
-- `GET /api/v1/carts/{cartId}/session`: الجلسة المفتوحة على العربة.
+- `GET /api/v1/carts`: عرض أسطول العربات مع فلاتر (`Staff` / `Admin`).
+- `GET /api/v1/carts/{cartId}`: تفاصيل عربة واحدة (`Staff` / `Admin`).
+- `PATCH /api/v1/carts/{cartId}/status`: تغيير حالة العربة (`Staff` / `Admin`).
+- `GET /api/v1/carts/{cartId}/session`: الجلسة المفتوحة على العربة (`Staff` / `Admin`).
 - `PATCH /api/v1/carts/{cartId}/telemetry`: إرسال تليمتري العربة بهيدر `X-Cart-Token`.
