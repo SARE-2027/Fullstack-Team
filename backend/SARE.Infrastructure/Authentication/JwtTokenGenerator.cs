@@ -16,7 +16,8 @@ public sealed class JwtTokenGenerator(IOptions<JwtOptions> options, TimeProvider
 
     public (string Token, DateTime ExpiresAtUtc) GenerateAccessToken(User user, IEnumerable<string> roles)
     {
-        var expiresAtUtc = UtcNow().AddMinutes(_jwtOptions.ExpiryMinutes);
+        var now = UtcNow();
+        var expiresAtUtc = now.AddMinutes(_jwtOptions.ExpiryMinutes);
         var securityKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(_jwtOptions.SecretKey));
         var credentials = new SigningCredentials(securityKey, SecurityAlgorithms.HmacSha256);
 
@@ -36,6 +37,8 @@ public sealed class JwtTokenGenerator(IOptions<JwtOptions> options, TimeProvider
         var tokenDescriptor = new SecurityTokenDescriptor
         {
             Subject = new ClaimsIdentity(claims),
+            IssuedAt = now,
+            NotBefore = now,
             Expires = expiresAtUtc,
             Issuer = _jwtOptions.Issuer,
             Audience = _jwtOptions.Audience,

@@ -3,9 +3,11 @@ import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../../../core/config/kiosk_config_exports.dart';
 import '../../../../core/routing/app_router.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/app_typography.dart';
+import '../../../../core/utils/kiosk_formatter.dart';
 import '../../../../core/utils/language_helper.dart';
 import '../../../../core/widgets/kiosk_widgets.dart';
 import '../../../../l10n/app_localizations.dart';
@@ -44,6 +46,8 @@ class _CartScreenState extends State<CartScreen> {
   final StringBuffer _hidBuffer = StringBuffer();
   DateTime? _lastHidKeystroke;
   int _lastKnownItemsCount = 0;
+  bool _handledSessionClosure = false;
+  String? _promptedExitMovementId;
 
   @override
   void initState() {
@@ -114,7 +118,10 @@ class _CartScreenState extends State<CartScreen> {
     KioskCatalogProduct product, {
     required bool isFraud,
   }) async {
-    final simulatedWeight = isFraud ? product.weightG + 95 : product.weightG;
+    final isScaleReady = context.kioskConfig.isScaleReady;
+    final simulatedWeight = !isScaleReady
+        ? null
+        : (isFraud ? product.weightG + 95 : product.weightG);
     await context.read<CartCubit>().addItemByScan(
           product.barcode,
           measuredWeightG: simulatedWeight,
@@ -136,6 +143,224 @@ class _CartScreenState extends State<CartScreen> {
       });
     }
     _lastKnownItemsCount = currentCount;
+  }
+
+  void _handleSessionStateChanges(BuildContext context, SessionState state) {
+    final session = state.session;
+    if (session == null) return;
+
+    if (!session.isOpen && !_handledSessionClosure) {
+      _handledSessionClosure = true;
+      if (session.isPaid || state.checkout != null) {
+        final checkout = state.checkout;
+        final lastPay = session.lastPayment;
+        context.go(
+          AppRoutes.receipt,
+          extra: {
+            'receiptHash': checkout?.receiptHash ??
+                lastPay?.receiptNumber ??
+                lastPay?.referenceCode ??
+                session.sessionId,
+            'totalMinor': checkout?.totalPaidMinor ??
+                lastPay?.amountMinor ??
+                session.totalMinor,
+            'sessionId': session.sessionId,
+            'itemsCount': checkout?.itemsCount ?? session.itemsCount,
+            'paymentMethod': checkout?.paymentMethod ??
+                lastPay?.paymentMethodCode ??
+                'online',
+          },
+        );
+      } else {
+        context.read<SessionCubit>().reset();
+        context.go(AppRoutes.welcome);
+      }
+      return;
+    }
+
+    if (session.isOpen &&
+        session.basketState == BasketStateX.pending &&
+        session.currentExitMovementId != null &&
+        session.currentExitMovementId != _promptedExitMovementId &&
+        session.exitChoices.isNotEmpty) {
+      _promptedExitMovementId = session.currentExitMovementId;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) {
+          _showExitChoiceDialog(session);
+        }
+      });
+    } else if (session.basketState != BasketStateX.pending) {
+      _promptedExitMovementId = null;
+    }
+  }
+
+  Future<void> _showExitChoiceDialog(SessionSummary session) async {
+    final movementId = session.currentExitMovementId;
+    if (movementId == null || session.exitChoices.isEmpty) return;
+
+    final l10n = AppLocalizations.of(context)!;
+    final locale = Localizations.localeOf(context).languageCode;
+    final colors = context.colors;
+
+    // Index individual unit IDs to their display names
+    final unitNames = <String, String>{};
+    for (final item in session.items) {
+      for (final uid in item.effectiveIds) {
+        unitNames[uid] = item.displayName(locale);
+      }
+    }
+
+    final weightStr = KioskFormatter.formatNumber(
+      session.unconfirmedExitWeightG,
+      locale,
+    );
+
+    final selection = await showDialog<({List<String> ids, bool needsStaff})>(
+      context: context,
+      barrierColor: colors.scrim,
+      builder: (dialogContext) => Dialog(
+        backgroundColor: Theme.of(dialogContext).colorScheme.surface,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(24),
+          side: BorderSide(color: colors.borderStrong, width: 1.4),
+        ),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 480),
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.all(10),
+                        decoration: BoxDecoration(
+                          color: colors.warning.withValues(alpha: 0.14),
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                        child: Icon(
+                          Icons.help_outline_rounded,
+                          color: colors.warning,
+                          size: 24,
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            CustomText(
+                              l10n.pendingExitTitle,
+                              fontSize: 18,
+                              fontWeight: FontWeight.w800,
+                            ),
+                            const SizedBox(height: 2),
+                            CustomText(
+                              l10n.pendingExitSubtitle(weightStr),
+                              fontSize: 12.5,
+                              color: colors.textSecondary,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 16),
+                  ...session.exitChoices.map((choice) {
+                    final counts = <String, int>{};
+                    for (final id in choice.sessionItemIds) {
+                      final label = unitNames[id] ?? id;
+                      counts[label] = (counts[label] ?? 0) + 1;
+                    }
+                    final summaryLabel = counts.entries
+                        .map((e) => e.value > 1
+                            ? '${e.key} (×${KioskFormatter.formatNumber(e.value, locale)})'
+                            : e.key)
+                        .join(' + ');
+                    return Padding(
+                      padding: const EdgeInsets.only(bottom: 10),
+                      child: Material(
+                        color: Colors.transparent,
+                        child: InkWell(
+                          onTap: () => Navigator.of(dialogContext).pop(
+                            (ids: choice.sessionItemIds, needsStaff: false),
+                          ),
+                          borderRadius: BorderRadius.circular(14),
+                          child: Container(
+                            padding: const EdgeInsets.all(14),
+                            decoration: BoxDecoration(
+                              color: colors.surfaceAlt,
+                              borderRadius: BorderRadius.circular(14),
+                              border: Border.all(color: colors.border),
+                            ),
+                            child: Row(
+                              children: [
+                                Icon(
+                                  Icons.remove_circle_outline_rounded,
+                                  color: colors.brand,
+                                  size: 20,
+                                ),
+                                const SizedBox(width: 12),
+                                Expanded(
+                                  child: CustomText(
+                                    summaryLabel,
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                                Icon(
+                                  Icons.arrow_forward_ios_rounded,
+                                  size: 14,
+                                  color: colors.textSecondary,
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    );
+                  }),
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: KioskButton(
+                          text: l10n.cancel,
+                          variant: KioskButtonVariant.secondary,
+                          onPressed: () => Navigator.of(dialogContext).pop(),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: KioskButton(
+                          text: l10n.askStaffInstead,
+                          icon: Icons.support_agent_rounded,
+                          variant: KioskButtonVariant.danger,
+                          onPressed: () => Navigator.of(dialogContext).pop(
+                            (ids: const <String>[], needsStaff: true),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    if (!mounted || selection == null) return;
+    await context.read<CartCubit>().confirmExitChoice(
+          pendingMovementId: movementId,
+          expectedVersion: session.version,
+          sessionItemIds: selection.ids,
+          needsStaff: selection.needsStaff,
+        );
   }
 
   Future<void> _handleEndSession(SessionSummary session) async {
@@ -220,9 +445,11 @@ class _CartScreenState extends State<CartScreen> {
       if (confirmed != true || !mounted) return;
     }
 
-    await context.read<SessionCubit>().closeSession(reason: 'abandoned');
-    if (!mounted) return;
-    context.go(AppRoutes.welcome);
+    final ok =
+        await context.read<SessionCubit>().closeSession(reason: 'abandoned');
+    if (ok && mounted) {
+      context.go(AppRoutes.welcome);
+    }
   }
 
   @override
@@ -230,189 +457,186 @@ class _CartScreenState extends State<CartScreen> {
     final l10n = AppLocalizations.of(context)!;
     final locale = Localizations.localeOf(context).languageCode;
 
-    return BlocBuilder<SessionCubit, SessionState>(
-      builder: (context, sessionState) {
-        return BlocBuilder<CartCubit, CartState>(
-          builder: (context, cartState) {
-            final session = sessionState.session;
-            final colors = context.colors;
+    return BlocListener<SessionCubit, SessionState>(
+      listener: _handleSessionStateChanges,
+      child: BlocBuilder<SessionCubit, SessionState>(
+        builder: (context, sessionState) {
+          return BlocBuilder<CartCubit, CartState>(
+            builder: (context, cartState) {
+              final session = sessionState.session;
+              final colors = context.colors;
 
-            if (session != null) {
-              _scrollToNewestItemIfNeeded(session.items.length);
-            }
+              if (session != null) {
+                _scrollToNewestItemIfNeeded(session.items.length);
+              }
 
-            final banner = _buildBanner(
-              context,
-              l10n,
-              locale,
-              sessionState,
-              cartState,
-            );
-
-            if (sessionState.isLoading && session == null) {
-              return KioskScaffold(
-                onToggleLocale: widget.onToggleLocale,
-                onToggleTheme: widget.onToggleTheme,
-                isDarkMode: widget.isDarkMode,
-                floatingBanner: banner,
-                body: const KioskCartShimmerSkeleton(),
-              );
-            }
-
-            if (session == null) {
-              final localizedSessionError = LanguageHelper.localizeError(
-                sessionState.error,
+              final banner = _buildBanner(
+                context,
                 l10n,
                 locale,
-                fallback: l10n.networkError,
+                sessionState,
+                cartState,
               );
+
+              if (sessionState.isLoading && session == null) {
+                return KioskScaffold(
+                  onToggleLocale: widget.onToggleLocale,
+                  onToggleTheme: widget.onToggleTheme,
+                  isDarkMode: widget.isDarkMode,
+                  floatingBanner: banner,
+                  body: const KioskCartShimmerSkeleton(),
+                );
+              }
+
+              if (session == null) {
+                final localizedSessionError = LanguageHelper.localizeError(
+                  sessionState.error,
+                  l10n,
+                  locale,
+                  fallback: l10n.networkError,
+                );
+                return KioskScaffold(
+                  onToggleLocale: widget.onToggleLocale,
+                  onToggleTheme: widget.onToggleTheme,
+                  isDarkMode: widget.isDarkMode,
+                  floatingBanner: banner,
+                  body: Center(
+                    child: Padding(
+                      padding: const EdgeInsets.all(32),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            Icons.receipt_long_rounded,
+                            size: 48,
+                            color: colors.textFaint,
+                          ),
+                          const SizedBox(height: 12),
+                          CustomText(
+                            l10n.sessionFailed,
+                            fontSize: 16,
+                            fontWeight: FontWeight.w700,
+                            textAlign: TextAlign.center,
+                          ),
+                          const SizedBox(height: 8),
+                          CustomText(
+                            localizedSessionError,
+                            fontSize: 13,
+                            color: colors.textSecondary,
+                            textAlign: TextAlign.center,
+                          ),
+                          const SizedBox(height: 18),
+                          KioskButton(
+                            text: l10n.continueShopping,
+                            icon: Icons.home_rounded,
+                            onPressed: () => context.go(AppRoutes.welcome),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                );
+              }
+
+              final shopperLabel = session.isMember
+                  ? l10n.memberShopperBadge(
+                      session.userName ?? session.nfcUid ?? '')
+                  : l10n.guestShopperBadge;
+
               return KioskScaffold(
                 onToggleLocale: widget.onToggleLocale,
                 onToggleTheme: widget.onToggleTheme,
                 isDarkMode: widget.isDarkMode,
                 floatingBanner: banner,
-                body: Center(
-                  child: Padding(
-                    padding: const EdgeInsets.all(32),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(
-                          Icons.receipt_long_rounded,
-                          size: 48,
-                          color: colors.textFaint,
-                        ),
-                        const SizedBox(height: 12),
-                        CustomText(
-                          l10n.sessionFailed,
-                          fontSize: 16,
-                          fontWeight: FontWeight.w700,
-                          textAlign: TextAlign.center,
-                        ),
-                        const SizedBox(height: 8),
-                        CustomText(
-                          localizedSessionError,
-                          fontSize: 13,
-                          color: colors.textSecondary,
-                          textAlign: TextAlign.center,
-                        ),
-                        const SizedBox(height: 18),
-                        KioskButton(
-                          text: l10n.continueShopping,
-                          icon: Icons.home_rounded,
-                          onPressed: () => context.go(AppRoutes.welcome),
-                        ),
-                      ],
-                    ),
+                extraStatusBadge: KioskStatusBadge(
+                  leading: Icon(
+                    session.isMember
+                        ? Icons.verified_user_rounded
+                        : Icons.person_outline_rounded,
+                    size: 16,
+                    color: session.isMember
+                        ? colors.verified
+                        : colors.textSecondary,
                   ),
+                  label: shopperLabel,
                 ),
-              );
-            }
-
-            if (!session.isOpen) {
-              WidgetsBinding.instance.addPostFrameCallback((_) {
-                if (mounted) context.go(AppRoutes.welcome);
-              });
-            }
-
-            final shopperLabel = session.isMember
-                ? l10n.memberShopperBadge(
-                    session.userName ?? session.nfcUid ?? '')
-                : l10n.guestShopperBadge;
-
-            return KioskScaffold(
-              onToggleLocale: widget.onToggleLocale,
-              onToggleTheme: widget.onToggleTheme,
-              isDarkMode: widget.isDarkMode,
-              floatingBanner: banner,
-              extraStatusBadge: KioskStatusBadge(
-                leading: Icon(
-                  session.isMember
-                      ? Icons.verified_user_rounded
-                      : Icons.person_outline_rounded,
-                  size: 16,
-                  color: session.isMember
-                      ? colors.verified
-                      : colors.textSecondary,
+                extraActionButton: KioskHeaderButton(
+                  onPressed: () => _handleEndSession(session),
+                  icon: Icons.logout_rounded,
+                  label: l10n.endSessionButton,
                 ),
-                label: shopperLabel,
-              ),
-              extraActionButton: KioskHeaderButton(
-                onPressed: () => _handleEndSession(session),
-                icon: Icons.logout_rounded,
-                label: l10n.endSessionButton,
-              ),
-              body: LayoutBuilder(
-                builder: (context, constraints) {
-                  final isWide = constraints.maxWidth >= 960;
-                  return Padding(
-                    padding: const EdgeInsets.fromLTRB(24, 8, 24, 14),
-                    child: Column(
-                      children: [
-                        RepaintBoundary(
-                          child: ScanBar(
-                            barcodeController: _barcodeCtrl,
-                            isAdding: cartState.isAdding,
-                            onAdd: _handleAdd,
+                body: LayoutBuilder(
+                  builder: (context, constraints) {
+                    final isWide = constraints.maxWidth >= 960;
+                    return Padding(
+                      padding: const EdgeInsets.fromLTRB(24, 8, 24, 14),
+                      child: Column(
+                        children: [
+                          RepaintBoundary(
+                            child: ScanBar(
+                              barcodeController: _barcodeCtrl,
+                              isAdding: cartState.isAdding,
+                              onAdd: _handleAdd,
+                            ),
                           ),
-                        ),
-                        const SizedBox(height: 10),
-                        Expanded(
-                          child: isWide
-                              ? Row(
-                                  crossAxisAlignment:
-                                      CrossAxisAlignment.stretch,
-                                  children: [
-                                    Expanded(
-                                      flex: 3,
-                                      child: _buildItemsList(
-                                        session,
-                                        l10n,
-                                        colors,
-                                      ),
-                                    ),
-                                    const SizedBox(width: 16),
-                                    SizedBox(
-                                      width: 356,
-                                      child: SingleChildScrollView(
-                                        child: _buildSidePanel(
+                          const SizedBox(height: 10),
+                          Expanded(
+                            child: isWide
+                                ? Row(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.stretch,
+                                    children: [
+                                      Expanded(
+                                        flex: 3,
+                                        child: _buildItemsList(
                                           session,
-                                          cartState,
+                                          l10n,
+                                          colors,
                                         ),
                                       ),
-                                    ),
-                                  ],
-                                )
-                              : Column(
-                                  children: [
-                                    Expanded(
-                                      child: _buildItemsList(
-                                        session,
-                                        l10n,
-                                        colors,
+                                      const SizedBox(width: 16),
+                                      SizedBox(
+                                        width: 356,
+                                        child: SingleChildScrollView(
+                                          child: _buildSidePanel(
+                                            session,
+                                            cartState,
+                                          ),
+                                        ),
                                       ),
-                                    ),
-                                    const SizedBox(height: 10),
-                                    _buildSidePanel(session, cartState),
-                                  ],
-                                ),
-                        ),
-                        const SizedBox(height: 10),
-                        RepaintBoundary(
-                          child: SensorSimulatorStrip(
-                            isBusy: cartState.isAdding,
-                            onSimulateScan: _handleSimulateScan,
+                                    ],
+                                  )
+                                : Column(
+                                    children: [
+                                      Expanded(
+                                        child: _buildItemsList(
+                                          session,
+                                          l10n,
+                                          colors,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 10),
+                                      _buildSidePanel(session, cartState),
+                                    ],
+                                  ),
                           ),
-                        ),
-                      ],
-                    ),
-                  );
-                },
-              ),
-            );
-          },
-        );
-      },
+                          const SizedBox(height: 10),
+                          RepaintBoundary(
+                            child: SensorSimulatorStrip(
+                              isBusy: cartState.isAdding,
+                              onSimulateScan: _handleSimulateScan,
+                            ),
+                          ),
+                        ],
+                      ),
+                    );
+                  },
+                ),
+              );
+            },
+          );
+        },
+      ),
     );
   }
 
@@ -423,10 +647,9 @@ class _CartScreenState extends State<CartScreen> {
     SessionState sessionState,
     CartState cartState,
   ) {
+    final session = sessionState.session;
     switch (cartState.bannerKind) {
       case WeightBannerKind.verifying:
-        // Suppress transient verifying flash so successful scans feel instant
-        // and calm without flickering between blue and green banners.
         return null;
       case WeightBannerKind.success:
         final itemName = locale == 'ar'
@@ -451,12 +674,30 @@ class _CartScreenState extends State<CartScreen> {
           actionLabel: l10n.undo,
           onAction: () => context.read<CartCubit>().undoRemove(),
         );
+      case WeightBannerKind.removalRequested:
+        return KioskStatusBanner(
+          key: const ValueKey('banner-removal-requested'),
+          message: l10n.removalRequestedBanner,
+          status: KioskBannerStatus.warning,
+          icon: Icons.hourglass_top_rounded,
+          actionLabel: l10n.undo,
+          onAction: () => context.read<CartCubit>().undoRemove(),
+        );
       case WeightBannerKind.restored:
         return KioskStatusBanner(
           key: const ValueKey('banner-restored'),
           message: l10n.itemRestored,
           status: KioskBannerStatus.verified,
           icon: Icons.settings_backup_restore_rounded,
+          actionLabel: l10n.dismiss,
+          onAction: () => context.read<CartCubit>().dismissBanner(),
+        );
+      case WeightBannerKind.staffNotified:
+        return KioskStatusBanner(
+          key: const ValueKey('banner-staff-notified'),
+          message: l10n.staffModalTitle,
+          status: KioskBannerStatus.info,
+          icon: Icons.support_agent_rounded,
           actionLabel: l10n.dismiss,
           onAction: () => context.read<CartCubit>().dismissBanner(),
         );
@@ -474,6 +715,35 @@ class _CartScreenState extends State<CartScreen> {
           onAction: () => context.read<CartCubit>().dismissBanner(),
         );
       case WeightBannerKind.none:
+        if (session != null && session.basketState == BasketStateX.needsStaff) {
+          return KioskStatusBanner(
+            key: const ValueKey('banner-needs-staff'),
+            message: l10n.basketNeedsStaffTitle,
+            status: KioskBannerStatus.warning,
+            icon: Icons.support_agent_rounded,
+          );
+        }
+        if (session != null && session.basketState == BasketStateX.auditing) {
+          return KioskStatusBanner(
+            key: const ValueKey('banner-auditing'),
+            message: l10n.basketAuditingTitle,
+            status: KioskBannerStatus.info,
+            icon: Icons.fact_check_rounded,
+          );
+        }
+        if (session != null &&
+            session.basketState == BasketStateX.pending &&
+            session.currentExitMovementId != null &&
+            session.exitChoices.isNotEmpty) {
+          return KioskStatusBanner(
+            key: ValueKey('banner-exit-${session.currentExitMovementId}'),
+            message: l10n.pendingExitTitle,
+            status: KioskBannerStatus.warning,
+            icon: Icons.help_outline_rounded,
+            actionLabel: l10n.confirm,
+            onAction: () => _showExitChoiceDialog(session),
+          );
+        }
         if (sessionState.error != null) {
           final errMsg = LanguageHelper.localizeError(
             sessionState.error,
@@ -588,6 +858,7 @@ class _CartScreenState extends State<CartScreen> {
                     child: CartItemTile(
                       key: ValueKey(item.id),
                       item: item,
+                      isOnlineSession: !session.isOfflineMode,
                       onIncrement: () => context
                           .read<CartCubit>()
                           .addItemByScan(item.barcode),
@@ -595,6 +866,11 @@ class _CartScreenState extends State<CartScreen> {
                           context.read<CartCubit>().decrementItem(item.id),
                       onRemove: () =>
                           context.read<CartCubit>().removeItem(item.id),
+                      onCancelRemoval: item.hasPendingRemoval
+                          ? () => context
+                              .read<CartCubit>()
+                              .cancelItemRemoval(item)
+                          : null,
                     ),
                   );
                 },
@@ -610,8 +886,10 @@ class _CartScreenState extends State<CartScreen> {
         totalMinor: session.totalMinor,
         totalWeightG: session.totalExpectedWeightG,
         isBusy: cartState.isAdding,
-        hasDiscrepancy: cartState.bannerKind == WeightBannerKind.mismatch,
+        hasDiscrepancy: cartState.bannerKind == WeightBannerKind.mismatch ||
+            session.basketState == BasketStateX.needsStaff,
         isVerifying: cartState.bannerKind == WeightBannerKind.verifying,
+        canCheckout: session.canCheckout,
         onCheckout: () {
           context.push('${AppRoutes.checkout}?sessionId=${session.sessionId}');
         },

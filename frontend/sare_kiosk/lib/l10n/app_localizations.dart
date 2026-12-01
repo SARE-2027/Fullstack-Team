@@ -661,6 +661,150 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Resume Auto-Reset'**
   String get resumeTimer;
+
+  /// No description provided for @removalPendingBadge.
+  ///
+  /// In en, this message translates to:
+  /// **'Pending Exit'**
+  String get removalPendingBadge;
+
+  /// No description provided for @removalRequestedBanner.
+  ///
+  /// In en, this message translates to:
+  /// **'Removal requested — take the item out of the basket to confirm'**
+  String get removalRequestedBanner;
+
+  /// No description provided for @cancelRemoval.
+  ///
+  /// In en, this message translates to:
+  /// **'Keep Item'**
+  String get cancelRemoval;
+
+  /// No description provided for @basketNeedsStaffTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Staff Review Required'**
+  String get basketNeedsStaffTitle;
+
+  /// No description provided for @basketNeedsStaffSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Please wait briefly while a store attendant verifies your basket.'**
+  String get basketNeedsStaffSubtitle;
+
+  /// No description provided for @basketAuditingTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Basket Audit in Progress'**
+  String get basketAuditingTitle;
+
+  /// No description provided for @pendingExitTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Confirm Removed Item'**
+  String get pendingExitTitle;
+
+  /// No description provided for @pendingExitSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Which item was taken out of the basket ({weight}g)?'**
+  String pendingExitSubtitle(String weight);
+
+  /// No description provided for @askStaffInstead.
+  ///
+  /// In en, this message translates to:
+  /// **'Ask Staff'**
+  String get askStaffInstead;
+
+  /// No description provided for @resolvePendingFirst.
+  ///
+  /// In en, this message translates to:
+  /// **'Resolve pending basket checks before checkout'**
+  String get resolvePendingFirst;
+
+  /// No description provided for @paymentPendingTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Awaiting Payment Confirmation'**
+  String get paymentPendingTitle;
+
+  /// No description provided for @paymentReferenceCode.
+  ///
+  /// In en, this message translates to:
+  /// **'Reference Code'**
+  String get paymentReferenceCode;
+
+  /// No description provided for @submitTransferProof.
+  ///
+  /// In en, this message translates to:
+  /// **'Submit Transfer Proof'**
+  String get submitTransferProof;
+
+  /// No description provided for @senderIdentifierLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Sender Phone or Handle'**
+  String get senderIdentifierLabel;
+
+  /// No description provided for @senderReferenceLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Transfer Reference No.'**
+  String get senderReferenceLabel;
+
+  /// No description provided for @cancelPayment.
+  ///
+  /// In en, this message translates to:
+  /// **'Cancel Payment'**
+  String get cancelPayment;
+
+  /// No description provided for @simulateMockSuccess.
+  ///
+  /// In en, this message translates to:
+  /// **'Simulate Success (Demo)'**
+  String get simulateMockSuccess;
+
+  /// No description provided for @simulateMockFail.
+  ///
+  /// In en, this message translates to:
+  /// **'Simulate Failure (Demo)'**
+  String get simulateMockFail;
+
+  /// No description provided for @claimOnMobileButton.
+  ///
+  /// In en, this message translates to:
+  /// **'Pay on Mobile'**
+  String get claimOnMobileButton;
+
+  /// No description provided for @claimOnMobileTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Claim Session on SARE App'**
+  String get claimOnMobileTitle;
+
+  /// No description provided for @claimOnMobileSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Scan this QR code or enter the code in your SARE mobile app'**
+  String get claimOnMobileSubtitle;
+
+  /// No description provided for @attachMemberButton.
+  ///
+  /// In en, this message translates to:
+  /// **'Attach Member Card'**
+  String get attachMemberButton;
+
+  /// No description provided for @checkoutLoadError.
+  ///
+  /// In en, this message translates to:
+  /// **'Unable to load session for checkout'**
+  String get checkoutLoadError;
+
+  /// No description provided for @backToCart.
+  ///
+  /// In en, this message translates to:
+  /// **'Back to Cart'**
+  String get backToCart;
 }
 
 class _AppLocalizationsDelegate

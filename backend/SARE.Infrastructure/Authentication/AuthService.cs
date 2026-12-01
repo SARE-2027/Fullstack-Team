@@ -42,7 +42,7 @@ public sealed class AuthService(
             var nfcTaken = await dbContext.Users.AnyAsync(u => u.NfcUid == trimmedNfc, cancellationToken);
             if (nfcTaken)
             {
-                throw new AuthException("User with this NFC UID already exists.", "NFC_ALREADY_EXISTS");
+                throw new AuthException("User with this NFC UID already exists.", "NFC_UID_ALREADY_EXISTS");
             }
         }
 

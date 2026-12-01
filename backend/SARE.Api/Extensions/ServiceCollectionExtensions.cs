@@ -1,34 +1,39 @@
 using System.Text;
 using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Tokens;
 using Microsoft.OpenApi;
+using SARE.Api.Authorization;
+using SARE.Api.Middlewares;
 using SARE.Api.Services;
 using SARE.Application.Common;
 using SARE.Application.Common.Interfaces;
 using SARE.Application.Common.Interfaces.Payments;
-using SARE.Infrastructure.Authentication;
-using SARE.Api.Authorization;
-using SARE.Api.Middlewares;
 using SARE.Domain.Users;
+using SARE.Infrastructure.Authentication;
 
 namespace SARE.Api.Extensions;
 
 public static class ServiceCollectionExtensions
 {
-    private const string DefaultDevJwtSecret = "sare_super_secret_jwt_key_which_should_be_long_and_secure_2026!";
-    private const string DefaultDevTransferSecret = "sare_dev_transfer_inbox_secret_2026!";
+    internal const string DevPlaceholderJwtSecret = "sare_super_secret_jwt_key_which_should_be_long_and_secure_2026!";
+    internal const string DevPlaceholderTransferSecret = "sare_dev_transfer_inbox_secret_2026!";
 
     public static IServiceCollection AddApiServices(
         this IServiceCollection services,
         IConfiguration configuration,
-        IHostEnvironment environment)
+        IHostEnvironment? environment = null)
     {
-        if (environment.IsProduction())
+        var isProductionLike = environment is not null
+            && !environment.IsDevelopment()
+            && !environment.IsEnvironment("Testing");
+        if (isProductionLike)
         {
             ValidateProductionSecrets(configuration);
         }
+
         services.AddHttpContextAccessor();
         services.AddScoped<ICurrentUserService, CurrentUserService>();
         services.AddScoped<CartNotificationService>();
@@ -42,6 +47,22 @@ public static class ServiceCollectionExtensions
         services.AddDistributedMemoryCache();
         services.AddHostedService<ShelfCorrelationWorker>();
         services.AddHostedService<ShelfMaintenanceBackgroundService>();
+
+        services.AddOptions<RateLimitingOptions>()
+            .Bind(configuration.GetSection(RateLimitingOptions.SectionName))
+            .Validate(o => o.CartHardwareTelemetryPermitLimit >= 0
+                && o.AuthEndpointsPermitLimit >= 0
+                && o.PaymentWebhooksPermitLimit >= 0
+                && o.WindowSeconds > 0, "Invalid RateLimiting configuration.")
+            .ValidateOnStart();
+
+        // When deploying behind a reverse proxy (Nginx, Traefik, Cloudflare), enable ForwardedHeaders:Enabled
+        // and configure ForwardedHeaders:KnownProxies / KnownNetworks so RemoteIpAddress rate limits reflect real clients.
+        services.Configure<ForwardedHeadersOptions>(options =>
+        {
+            options.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
+        });
+
         services.AddRateLimiter(options =>
         {
             options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
@@ -63,11 +84,11 @@ public static class ServiceCollectionExtensions
                         AutoReplenishment = true
                     });
             });
+
             options.AddPolicy("CartHardwareTelemetry", httpContext =>
             {
-                var limit = httpContext.RequestServices.GetRequiredService<IConfiguration>()
-                    .GetValue<int?>("CartFleet:TelemetryRateLimitPerMinute") ?? 60;
-                if (limit <= 0)
+                var opts = httpContext.RequestServices.GetRequiredService<IOptions<RateLimitingOptions>>().Value;
+                if (opts.CartHardwareTelemetryPermitLimit <= 0)
                     return RateLimitPartition.GetNoLimiter("disabled");
 
                 var cartId = httpContext.Request.RouteValues["cartId"]?.ToString() ?? "unknown";
@@ -76,17 +97,17 @@ public static class ServiceCollectionExtensions
                     partitionKey: $"{cartId}:{remoteIp}",
                     factory: _ => new FixedWindowRateLimiterOptions
                     {
-                        PermitLimit = limit,
-                        Window = TimeSpan.FromMinutes(1),
+                        PermitLimit = opts.CartHardwareTelemetryPermitLimit,
+                        Window = TimeSpan.FromSeconds(opts.WindowSeconds),
                         QueueLimit = 0,
                         AutoReplenishment = true
                     });
             });
-            options.AddPolicy("AuthRateLimit", httpContext =>
+
+            options.AddPolicy("AuthEndpoints", httpContext =>
             {
-                var limit = httpContext.RequestServices.GetRequiredService<IConfiguration>()
-                    .GetValue<int?>("Auth:RateLimitPerMinute") ?? 20;
-                if (limit <= 0)
+                var opts = httpContext.RequestServices.GetRequiredService<IOptions<RateLimitingOptions>>().Value;
+                if (opts.AuthEndpointsPermitLimit <= 0)
                     return RateLimitPartition.GetNoLimiter("disabled");
 
                 var remoteIp = httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown";
@@ -94,8 +115,29 @@ public static class ServiceCollectionExtensions
                     partitionKey: remoteIp,
                     factory: _ => new FixedWindowRateLimiterOptions
                     {
-                        PermitLimit = limit,
-                        Window = TimeSpan.FromMinutes(1),
+                        PermitLimit = opts.AuthEndpointsPermitLimit,
+                        Window = TimeSpan.FromSeconds(opts.WindowSeconds),
+                        QueueLimit = 0,
+                        AutoReplenishment = true
+                    });
+            });
+
+            options.AddPolicy("PaymentWebhooks", httpContext =>
+            {
+                var opts = httpContext.RequestServices.GetRequiredService<IOptions<RateLimitingOptions>>().Value;
+                if (opts.PaymentWebhooksPermitLimit <= 0)
+                    return RateLimitPartition.GetNoLimiter("disabled");
+
+                var providerKey = httpContext.Request.RouteValues["providerKey"]?.ToString()
+                    ?? httpContext.Request.Path.Value
+                    ?? "webhook";
+                var remoteIp = httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+                return RateLimitPartition.GetFixedWindowLimiter(
+                    partitionKey: $"{providerKey}:{remoteIp}",
+                    factory: _ => new FixedWindowRateLimiterOptions
+                    {
+                        PermitLimit = opts.PaymentWebhooksPermitLimit,
+                        Window = TimeSpan.FromSeconds(opts.WindowSeconds),
                         QueueLimit = 0,
                         AutoReplenishment = true
                     });
@@ -109,11 +151,13 @@ public static class ServiceCollectionExtensions
             .AddHubOptions<SARE.Api.Hubs.CartHub>(options => options.MaximumReceiveMessageSize = 256 * 1024)
             .AddHubOptions<SARE.Api.Hubs.ShelfHub>(options => options.MaximumReceiveMessageSize = 256 * 1024);
 
-        var allowedOrigins = configuration.GetSection("Cors:AllowedOrigins").Get<string[]>()?
+        var allowedOrigins = configuration.GetSection("Cors:AllowedOrigins")
+            .Get<string[]>()?
             .Where(origin => !string.IsNullOrWhiteSpace(origin))
             .Select(origin => origin.Trim().TrimEnd('/'))
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToArray() ?? [];
+        var allowAllCorsInEnv = environment is null || environment.IsDevelopment() || environment.IsEnvironment("Testing");
 
         services.AddCors(options =>
         {
@@ -126,12 +170,18 @@ public static class ServiceCollectionExtensions
                           .AllowAnyHeader()
                           .AllowCredentials();
                 }
-                else if (!environment.IsProduction())
+                else if (allowAllCorsInEnv)
                 {
                     policy.SetIsOriginAllowed(_ => true)
                           .AllowAnyMethod()
                           .AllowAnyHeader()
                           .AllowCredentials();
+                }
+                else
+                {
+                    policy.SetIsOriginAllowed(_ => false)
+                          .AllowAnyMethod()
+                          .AllowAnyHeader();
                 }
             });
         });
@@ -146,22 +196,24 @@ public static class ServiceCollectionExtensions
     {
         var jwtSecret = configuration["Jwt:SecretKey"];
         if (string.IsNullOrWhiteSpace(jwtSecret)
-            || jwtSecret.Length < 32
-            || string.Equals(jwtSecret, DefaultDevJwtSecret, StringComparison.Ordinal))
+            || Encoding.UTF8.GetByteCount(jwtSecret) < 32
+            || string.Equals(jwtSecret, DevPlaceholderJwtSecret, StringComparison.Ordinal))
         {
             throw new InvalidOperationException(
-                "Production requires a unique Jwt:SecretKey of at least 32 characters (do not use the default development secret).");
+                "Production requires a unique Jwt:SecretKey of at least 32 bytes (do not use the development placeholder).");
         }
 
         var transferSecret = configuration["Payments:TransferInboxSecret"];
-        if (string.Equals(transferSecret, DefaultDevTransferSecret, StringComparison.Ordinal))
+        if (string.Equals(transferSecret, DevPlaceholderTransferSecret, StringComparison.Ordinal))
         {
             throw new InvalidOperationException(
                 "Production must override Payments:TransferInboxSecret (do not use the default development secret).");
         }
     }
 
-    private static IServiceCollection AddJwtAuthentication(this IServiceCollection services, IConfiguration configuration)
+    private static IServiceCollection AddJwtAuthentication(
+        this IServiceCollection services,
+        IConfiguration configuration)
     {
         var jwtSection = configuration.GetSection(JwtOptions.SectionName);
         var secretKey = jwtSection["SecretKey"] ?? throw new InvalidOperationException("JWT SecretKey is missing.");

@@ -8,6 +8,25 @@ public static class ApplicationBuilderExtensions
 {
     public static WebApplication UseApiPipeline(this WebApplication app)
     {
+        if (app.Configuration.GetValue<bool>("ForwardedHeaders:Enabled"))
+        {
+            app.UseForwardedHeaders();
+        }
+
+        if (!app.Environment.IsDevelopment() && !app.Environment.IsEnvironment("Testing"))
+        {
+            var startupLogger = app.Services.GetRequiredService<ILoggerFactory>().CreateLogger("StartupSecurity");
+            var allowedOrigins = app.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>();
+            if (allowedOrigins is null || allowedOrigins.All(string.IsNullOrWhiteSpace))
+            {
+                startupLogger.LogWarning("Cors:AllowedOrigins is empty in {Environment}; browser cross-origin requests are blocked.", app.Environment.EnvironmentName);
+            }
+            if (string.Equals(app.Configuration["Payments:TransferInboxSecret"], "sare_dev_transfer_inbox_secret_2026!", StringComparison.Ordinal))
+            {
+                startupLogger.LogWarning("Payments:TransferInboxSecret is still using the development placeholder in {Environment}.", app.Environment.EnvironmentName);
+            }
+        }
+
         app.UseExceptionHandler();
         app.UseStatusCodePages();
         if (app.Configuration.GetValue<bool?>("Swagger:Enabled") ?? app.Environment.IsDevelopment())

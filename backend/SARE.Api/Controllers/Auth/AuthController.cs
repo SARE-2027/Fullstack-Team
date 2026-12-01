@@ -1,4 +1,5 @@
 using FluentValidation;
+using FluentValidation.Results;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
@@ -20,7 +21,7 @@ public sealed class AuthController(
 {
     [HttpPost("register")]
     [AllowAnonymous]
-    [EnableRateLimiting("AuthRateLimit")]
+    [EnableRateLimiting("AuthEndpoints")]
     [ProducesResponseType(typeof(AuthResponse), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
     public async Task<ActionResult<AuthResponse>> Register(
@@ -32,7 +33,7 @@ public sealed class AuthController(
 
     [HttpPost("login")]
     [AllowAnonymous]
-    [EnableRateLimiting("AuthRateLimit")]
+    [EnableRateLimiting("AuthEndpoints")]
     [ProducesResponseType(typeof(AuthResponse), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ValidationProblemDetails), StatusCodes.Status400BadRequest)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status401Unauthorized)]
@@ -45,7 +46,7 @@ public sealed class AuthController(
 
     [HttpPost("login-nfc")]
     [AllowAnonymous]
-    [EnableRateLimiting("AuthRateLimit")]
+    [EnableRateLimiting("AuthEndpoints")]
     [ProducesResponseType(typeof(AuthResponse), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ValidationProblemDetails), StatusCodes.Status400BadRequest)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status401Unauthorized)]
@@ -58,7 +59,7 @@ public sealed class AuthController(
 
     [HttpPost("refresh")]
     [AllowAnonymous]
-    [EnableRateLimiting("AuthRateLimit")]
+    [EnableRateLimiting("AuthEndpoints")]
     [ProducesResponseType(typeof(AuthResponse), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ValidationProblemDetails), StatusCodes.Status400BadRequest)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status401Unauthorized)]
@@ -72,6 +73,7 @@ public sealed class AuthController(
     [HttpPost("revoke")]
     [Authorize]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(typeof(ValidationProblemDetails), StatusCodes.Status400BadRequest)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status401Unauthorized)]
     public async Task<IActionResult> Revoke(
         [FromBody] string refreshToken, CancellationToken cancellationToken)
@@ -79,7 +81,15 @@ public sealed class AuthController(
         if (currentUserService.UserId is not { } userId)
             throw new UnauthorizedException("User is not authenticated.");
 
-        await authService.RevokeTokenAsync(userId, refreshToken, cancellationToken);
+        if (string.IsNullOrWhiteSpace(refreshToken))
+        {
+            throw new FluentValidation.ValidationException(
+            [
+                new ValidationFailure(nameof(refreshToken), "Refresh token is required.")
+            ]);
+        }
+
+        await authService.RevokeTokenAsync(userId, refreshToken.Trim(), cancellationToken);
         return NoContent();
     }
 

@@ -39,7 +39,7 @@ All authentication endpoints live under `/api/v1/auth` in `AuthController`. SARE
 - **`GET /api/v1/auth/me`**:
   - Reads `userId` from the authenticated JWT and returns `UserDto` (or `404` if the user no longer exists).
 - **Unified Error Format (RFC 7807 `ProblemDetails`)**:
-  - All validation (`400`), authentication (`401`), and lookup (`404`) errors flow through `GlobalExceptionHandler` and return `application/problem+json` with `status`, `title`, `detail` (or `errors` for FluentValidation), `instance`, `traceId`, and structured `errorCode` values (e.g., `EMAIL_ALREADY_EXISTS`, `NFC_ALREADY_EXISTS`, `INVALID_CREDENTIALS`, `ACCOUNT_LOCKED`, `NFC_LOGIN_FORBIDDEN`, `INVALID_ACCESS_TOKEN`, `INVALID_REFRESH_TOKEN`, `USER_NOT_FOUND`).
+  - All validation (`400`), authentication (`401`), and lookup (`404`) errors flow through `GlobalExceptionHandler` and return `application/problem+json` with `status`, `title`, `detail` (or `errors` for FluentValidation), `instance`, `traceId`, and structured `errorCode` values (e.g., `EMAIL_ALREADY_EXISTS`, `NFC_UID_ALREADY_EXISTS`, `INVALID_CREDENTIALS`, `ACCOUNT_LOCKED`, `NFC_LOGIN_FORBIDDEN`, `INVALID_ACCESS_TOKEN`, `INVALID_REFRESH_TOKEN`, `USER_NOT_FOUND`).
 
 ### Request & Response Examples
 
@@ -137,10 +137,11 @@ Instead of overlapping feature-specific policy names, the API uses **two hierarc
 - **Hardware Devices (no JWT):**
   - Carts: `X-Cart-Token: <hardwareToken>` header on `PATCH /api/v1/carts/{cartId}/telemetry`, or `JoinCartGroup(cartId, hardwareToken)` on `/hubs/cart`.
   - Shelves: `X-Shelf-Token: <hardwareToken>` header on `PATCH /api/v1/shelves/{shelfId}/telemetry`, or `JoinShelfGroup(shelfId, hardwareToken)` on `/hubs/shelf`.
-- **Configuration (`Jwt`, `Auth`, `Cors` sections in `appsettings.json` / User Secrets / env vars):**
-  - `Jwt:SecretKey` (required signing secret; **in `Production`, startup fails fast** if missing, shorter than 32 characters, or still set to the default development key)
+- **Configuration (`Jwt`, `RateLimiting`, `Cors`, `ForwardedHeaders` sections in `appsettings.json` / User Secrets / env vars):**
+  - `Jwt:SecretKey` (required signing secret; **in `Production`, startup fails fast** if missing, shorter than 32 bytes, or still set to the default development key)
   - `Jwt:Issuer` / `Jwt:Audience`
   - `Jwt:ExpiryMinutes` (default: `60`)
   - `Jwt:RefreshTokenExpiryDays` (default: `7`)
-  - `Auth:RateLimitPerMinute` (default: `20` per IP on `register`, `login`, `login-nfc`, `refresh`; `0` disables)
+  - `RateLimiting:AuthEndpointsPermitLimit` (default: `20` per IP per `RateLimiting:WindowSeconds` on `register`, `login`, `login-nfc`, `refresh`; `0` disables)
+  - `ForwardedHeaders:Enabled` (set `true` behind a reverse proxy so IP rate limiting uses `X-Forwarded-For`)
   - `Cors:AllowedOrigins` (explicit origin allow-list; empty allows local origins in `Development`/`Testing` and denies cross-origin requests in `Production`)

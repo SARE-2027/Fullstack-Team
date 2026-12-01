@@ -38,6 +38,8 @@ public sealed class CatalogApiFactory : WebApplicationFactory<Program>
     public int? ShelfTelemetryRateLimitPerMinute { get; init; }
     public int? CartTelemetryRateLimitPerMinute { get; init; }
     public int? AuthRateLimitPerMinute { get; init; }
+    public int? AuthEndpointsRateLimitPerMinute { get; init; }
+    public int? PaymentWebhooksRateLimitPerMinute { get; init; }
     public string EnvironmentName { get; init; } = "Testing";
     public string[]? CorsAllowedOrigins { get; init; }
     public bool UseApplicationJwt { get; init; }
@@ -55,8 +57,6 @@ public sealed class CatalogApiFactory : WebApplicationFactory<Program>
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         builder.UseEnvironment(EnvironmentName);
-        builder.UseSetting("CartFleet:TelemetryRateLimitPerMinute", (CartTelemetryRateLimitPerMinute ?? 0).ToString());
-        builder.UseSetting("Auth:RateLimitPerMinute", (AuthRateLimitPerMinute ?? 0).ToString());
         if (CorsAllowedOrigins is not null)
         {
             for (var i = 0; i < CorsAllowedOrigins.Length; i++)
@@ -70,7 +70,8 @@ public sealed class CatalogApiFactory : WebApplicationFactory<Program>
             services.AddDbContext<AppDbContext>(options => options.UseSqlite(_connection)
                 .AddInterceptors(new DeleteRaceInterceptor(this)));
             services.AddScoped<AppDbContext>(provider => new SqliteCatalogDbContext(
-                provider.GetRequiredService<DbContextOptions<AppDbContext>>()));
+                provider.GetRequiredService<DbContextOptions<AppDbContext>>(),
+                provider.GetService<TimeProvider>()));
             if (TimeProviderOverride is not null)
             {
                 services.RemoveAll<TimeProvider>();
@@ -83,6 +84,13 @@ public sealed class CatalogApiFactory : WebApplicationFactory<Program>
             {
                 options.UseBackgroundCorrelation = EnableAsyncShelfCorrelation;
                 options.TelemetryRateLimitPerMinute = ShelfTelemetryRateLimitPerMinute ?? 0;
+            });
+
+            services.PostConfigure<SARE.Application.Common.RateLimitingOptions>(options =>
+            {
+                options.CartHardwareTelemetryPermitLimit = CartTelemetryRateLimitPerMinute ?? 0;
+                options.AuthEndpointsPermitLimit = AuthEndpointsRateLimitPerMinute ?? AuthRateLimitPerMinute ?? 0;
+                options.PaymentWebhooksPermitLimit = PaymentWebhooksRateLimitPerMinute ?? 0;
             });
 
             services.PostConfigure<SARE.Application.Common.PaymentOptions>(opts =>
@@ -217,7 +225,8 @@ public sealed class CatalogApiFactory : WebApplicationFactory<Program>
         }
     }
 
-    private sealed class SqliteCatalogDbContext(DbContextOptions<AppDbContext> options) : AppDbContext(options)
+    private sealed class SqliteCatalogDbContext(DbContextOptions<AppDbContext> options, TimeProvider? timeProvider = null)
+        : AppDbContext(options, timeProvider)
     {
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {

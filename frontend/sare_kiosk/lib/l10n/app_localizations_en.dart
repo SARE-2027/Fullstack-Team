@@ -316,4 +316,82 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get resumeTimer => 'Resume Auto-Reset';
+
+  @override
+  String get removalPendingBadge => 'Pending Exit';
+
+  @override
+  String get removalRequestedBanner =>
+      'Removal requested — take the item out of the basket to confirm';
+
+  @override
+  String get cancelRemoval => 'Keep Item';
+
+  @override
+  String get basketNeedsStaffTitle => 'Staff Review Required';
+
+  @override
+  String get basketNeedsStaffSubtitle =>
+      'Please wait briefly while a store attendant verifies your basket.';
+
+  @override
+  String get basketAuditingTitle => 'Basket Audit in Progress';
+
+  @override
+  String get pendingExitTitle => 'Confirm Removed Item';
+
+  @override
+  String pendingExitSubtitle(String weight) {
+    return 'Which item was taken out of the basket (${weight}g)?';
+  }
+
+  @override
+  String get askStaffInstead => 'Ask Staff';
+
+  @override
+  String get resolvePendingFirst =>
+      'Resolve pending basket checks before checkout';
+
+  @override
+  String get paymentPendingTitle => 'Awaiting Payment Confirmation';
+
+  @override
+  String get paymentReferenceCode => 'Reference Code';
+
+  @override
+  String get submitTransferProof => 'Submit Transfer Proof';
+
+  @override
+  String get senderIdentifierLabel => 'Sender Phone or Handle';
+
+  @override
+  String get senderReferenceLabel => 'Transfer Reference No.';
+
+  @override
+  String get cancelPayment => 'Cancel Payment';
+
+  @override
+  String get simulateMockSuccess => 'Simulate Success (Demo)';
+
+  @override
+  String get simulateMockFail => 'Simulate Failure (Demo)';
+
+  @override
+  String get claimOnMobileButton => 'Pay on Mobile';
+
+  @override
+  String get claimOnMobileTitle => 'Claim Session on SARE App';
+
+  @override
+  String get claimOnMobileSubtitle =>
+      'Scan this QR code or enter the code in your SARE mobile app';
+
+  @override
+  String get attachMemberButton => 'Attach Member Card';
+
+  @override
+  String get checkoutLoadError => 'Unable to load session for checkout';
+
+  @override
+  String get backToCart => 'Back to Cart';
 }

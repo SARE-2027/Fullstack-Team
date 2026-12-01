@@ -112,6 +112,9 @@ class KioskConfigService {
       final apiUrl = env['SARE_API_URL'] ?? base.apiBaseUrl;
       final mqttBroker = env['SARE_MQTT_BROKER'] ?? base.mqttBroker;
       final locationName = env['SARE_LOCATION_NAME'] ?? base.locationName;
+      final envToken = env['SARE_HARDWARE_TOKEN']?.trim();
+      final hardwareToken =
+          (envToken != null && envToken.isNotEmpty) ? envToken : base.hardwareToken;
 
       int mqttPort = base.mqttPort;
       if (env.containsKey('SARE_MQTT_PORT')) {
@@ -131,6 +134,7 @@ class KioskConfigService {
         mqttPort: mqttPort,
         isScaleReady: isScaleReady,
         locationName: locationName,
+        hardwareToken: hardwareToken,
       );
     } catch (_) {
       return base;
@@ -146,6 +150,9 @@ class KioskConfigService {
     final apiUrl = _getCliValue(args, 'api-url') ?? base.apiBaseUrl;
     final mqttBroker = _getCliValue(args, 'mqtt-broker') ?? base.mqttBroker;
     final locationName = _getCliValue(args, 'location') ?? base.locationName;
+    final cliToken = _getCliValue(args, 'hardware-token')?.trim();
+    final hardwareToken =
+        (cliToken != null && cliToken.isNotEmpty) ? cliToken : base.hardwareToken;
 
     int mqttPort = base.mqttPort;
     final portRaw = _getCliValue(args, 'mqtt-port');
@@ -167,6 +174,7 @@ class KioskConfigService {
       mqttPort: mqttPort,
       isScaleReady: isScaleReady,
       locationName: locationName,
+      hardwareToken: hardwareToken,
     );
   }
 

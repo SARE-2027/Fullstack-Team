@@ -61,7 +61,7 @@ void main() {
 
   group('CartCubit — addItemByScan', () {
     blocTest<CartCubit, CartState>(
-      'verifies then adds an item when the measured weight matches ±15g',
+      'verifies then adds an item when the measured weight matches 3% tolerance',
       build: () => stack.cartCubit,
       act: (cubit) => cubit.addItemByScan(
         '6223000123456', // Sunshine Tuna 180g

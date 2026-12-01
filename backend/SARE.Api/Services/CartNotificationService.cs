@@ -10,8 +10,10 @@ namespace SARE.Api.Services;
 
 public class CartNotificationService(
     IHubContext<CartHub> hubContext,
-    ILogger<CartNotificationService> logger) : ICartNotificationService, IPaymentNotificationService
+    ILogger<CartNotificationService> logger,
+    TimeProvider? timeProvider = null) : ICartNotificationService, IPaymentNotificationService
 {
+    private DateTime UtcNow() => (timeProvider ?? TimeProvider.System).GetUtcNow().UtcDateTime;
     public async Task NotifySessionUpdatedAsync(CartSummaryResponse session, CancellationToken ct = default)
     {
         try
@@ -41,7 +43,7 @@ public class CartNotificationService(
     }
 
     public Task NotifyCheckoutSuccessAsync(string cartId, Guid sessionId, int totalPaidMinor, string receiptHash) =>
-        SendAsync($"cart_{cartId}", "CheckoutSuccess", new { cartId, sessionId, totalPaidMinor, receiptHash, timestamp = DateTime.UtcNow });
+        SendAsync($"cart_{cartId}", "CheckoutSuccess", new { cartId, sessionId, totalPaidMinor, receiptHash, timestamp = UtcNow() });
 
     public Task NotifyCashierPaymentUpdatedAsync(CashierQueueItemResponse item, CancellationToken ct = default) =>
         SendAsync(CartHub.CashierQueueGroup, "CashierPaymentUpdated", item, ct);

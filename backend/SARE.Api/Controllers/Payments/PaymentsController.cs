@@ -1,6 +1,7 @@
 using System.Text;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using SARE.Api.Authorization;
 using SARE.Application.Common.Exceptions;
 using SARE.Application.Common.Interfaces;
@@ -139,6 +140,7 @@ public sealed class PaymentsController(
     // Webhooks & mock provider callbacks
     [HttpPost("payments/webhooks/transfer-inbox")]
     [AllowAnonymous]
+    [EnableRateLimiting("PaymentWebhooks")]
     public async Task<ActionResult<TransferInboxResult>> ReceiveTransferInbox(
         [FromBody] TransferInboxRequest request,
         [FromHeader(Name = "X-Transfer-Secret")] string? transferSecret,
@@ -147,6 +149,7 @@ public sealed class PaymentsController(
 
     [HttpPost("payments/webhooks/{providerKey}")]
     [AllowAnonymous]
+    [EnableRateLimiting("PaymentWebhooks")]
     public async Task<ActionResult<ProviderWebhookResult>> ReceiveProviderWebhook(string providerKey, CancellationToken ct)
     {
         using var reader = new StreamReader(Request.Body, Encoding.UTF8);
@@ -161,6 +164,7 @@ public sealed class PaymentsController(
 
     [HttpPost("payments/mock/{paymentId:guid}/complete")]
     [AllowAnonymous]
+    [EnableRateLimiting("PaymentWebhooks")]
     public async Task<ActionResult<PaymentTransactionResponse>> CompleteMock(
         Guid paymentId,
         [FromBody] StaffPaymentDecisionRequest? request,
@@ -169,6 +173,7 @@ public sealed class PaymentsController(
 
     [HttpPost("payments/mock/{paymentId:guid}/fail")]
     [AllowAnonymous]
+    [EnableRateLimiting("PaymentWebhooks")]
     public async Task<ActionResult<PaymentTransactionResponse>> FailMock(
         Guid paymentId,
         [FromBody] StaffPaymentDecisionRequest? request,

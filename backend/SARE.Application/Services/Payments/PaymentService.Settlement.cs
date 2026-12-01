@@ -9,6 +9,7 @@ using SARE.Application.DTOs.Payments;
 using SARE.Domain.Cart;
 using SARE.Domain.Enums;
 using SARE.Domain.Payments;
+using SARE.Domain.Users;
 
 namespace SARE.Application.Services.Payments;
 
@@ -17,15 +18,77 @@ public sealed partial class PaymentService
     public async Task<IReadOnlyList<CashierQueueItemResponse>> GetCashierPendingQueueAsync(CancellationToken ct = default)
     {
         var pending = await payments.GetPendingQueueAsync(ct);
-        var items = new List<CashierQueueItemResponse>();
+        if (pending.Count == 0) return [];
+
+        var now = timeProvider.GetUtcNow().UtcDateTime;
+        var toExpire = new List<PaymentTransaction>();
+        var expiredToNotify = new List<PaymentTransaction>();
+        var active = new List<PaymentTransaction>();
+
         foreach (var tx in pending)
         {
-            await ExpireIfNeededAsync(tx, ct);
-            if (tx.Status != PaymentStatus.Pending) continue;
-            items.Add(await BuildCashierQueueItemAsync(tx, ct));
+            if (tx.Status == PaymentStatus.Pending && tx.ExpiresAtUtc.HasValue && tx.ExpiresAtUtc.Value <= now)
+            {
+                tx.Status = PaymentStatus.Expired;
+                tx.FailureCode = "PAYMENT_EXPIRED";
+                tx.FailureReason = "Payment attempt expired before confirmation.";
+                tx.UpdatedAtUtc = now;
+                toExpire.Add(tx);
+            }
+            else if (tx.Status == PaymentStatus.Pending)
+            {
+                active.Add(tx);
+            }
         }
 
-        return items;
+        if (toExpire.Count > 0)
+        {
+            if (await payments.TryUpdateTransactionsAsync(toExpire, ct))
+            {
+                expiredToNotify.AddRange(toExpire);
+            }
+            else
+            {
+                foreach (var tx in toExpire)
+                {
+                    if (await payments.TryUpdateTransactionAsync(tx, ct))
+                        expiredToNotify.Add(tx);
+                    else if (tx.Status == PaymentStatus.Pending)
+                        active.Add(tx);
+                }
+            }
+        }
+
+        var sessionIds = pending
+            .Where(tx => tx.SessionId.HasValue)
+            .Select(tx => tx.SessionId!.Value)
+            .Distinct()
+            .ToArray();
+        var sessionMap = await sessions.GetByIdsAsync(sessionIds, ct);
+
+        var userIds = pending
+            .Select(tx => tx.SessionId.HasValue && sessionMap.TryGetValue(tx.SessionId.Value, out var session) && session.UserId.HasValue
+                ? session.UserId
+                : tx.UserId)
+            .Where(id => id.HasValue)
+            .Select(id => id!.Value)
+            .Distinct()
+            .ToArray();
+        var userMap = await users.GetByIdsAsync(userIds, ct);
+
+        foreach (var tx in expiredToNotify)
+        {
+            var handler = registry.Find(tx.ProviderKey);
+            if (handler?.Capabilities.SupportsManualConfirmation == true)
+            {
+                await paymentNotifications.NotifyCashierPaymentUpdatedAsync(
+                    BuildCashierQueueItemFromMaps(tx, sessionMap, userMap), ct);
+            }
+        }
+
+        return active
+            .Select(tx => BuildCashierQueueItemFromMaps(tx, sessionMap, userMap))
+            .ToList();
     }
 
     public async Task<CashierQueueItemResponse> GetCashierPaymentByReferenceAsync(string referenceCode, CancellationToken ct = default)
@@ -714,11 +777,50 @@ public sealed partial class PaymentService
         tx.FailureCode = "PAYMENT_EXPIRED";
         tx.FailureReason = "Payment attempt expired before confirmation.";
         tx.UpdatedAtUtc = now;
-        await payments.UpdateTransactionAsync(tx, ct);
+        if (!await payments.TryUpdateTransactionAsync(tx, ct))
+            return;
 
         var handler = registry.Find(tx.ProviderKey);
         if (handler?.Capabilities.SupportsManualConfirmation == true)
             await NotifyCashierQueueAsync(tx, ct);
+    }
+
+    private static CashierQueueItemResponse BuildCashierQueueItemFromMaps(
+        PaymentTransaction tx,
+        IReadOnlyDictionary<Guid, Session> sessionMap,
+        IReadOnlyDictionary<Guid, User> userMap)
+    {
+        string? cartId = null;
+        string? userName = null;
+        if (tx.SessionId.HasValue && sessionMap.TryGetValue(tx.SessionId.Value, out var session))
+        {
+            cartId = session.CartId;
+            if (session.UserId.HasValue && userMap.TryGetValue(session.UserId.Value, out var sessionUser))
+                userName = sessionUser.Name;
+        }
+        else if (tx.UserId.HasValue && userMap.TryGetValue(tx.UserId.Value, out var user))
+        {
+            userName = user.Name;
+        }
+
+        return new CashierQueueItemResponse(
+            tx.Id,
+            tx.Purpose,
+            tx.SessionId,
+            cartId,
+            tx.UserId,
+            userName,
+            tx.PaymentMethodCode,
+            tx.ProviderKey,
+            tx.AmountMinor,
+            tx.Currency,
+            tx.Status,
+            tx.ReferenceCode,
+            tx.CustomerSubmittedAtUtc,
+            tx.SenderIdentifier,
+            tx.SenderReference,
+            tx.ExpiresAtUtc,
+            tx.CreatedAtUtc);
     }
 
     private async Task<CashierQueueItemResponse> BuildCashierQueueItemAsync(PaymentTransaction tx, CancellationToken ct)

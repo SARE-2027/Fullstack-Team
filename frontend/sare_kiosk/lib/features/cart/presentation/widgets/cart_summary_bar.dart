@@ -26,6 +26,7 @@ class CartSummaryBar extends StatelessWidget {
     this.isBusy = false,
     this.hasDiscrepancy = false,
     this.isVerifying = false,
+    this.canCheckout = true,
   });
 
   final int itemsCount;
@@ -35,6 +36,7 @@ class CartSummaryBar extends StatelessWidget {
   final bool isBusy;
   final bool hasDiscrepancy;
   final bool isVerifying;
+  final bool canCheckout;
 
   @override
   Widget build(BuildContext context) {
@@ -204,11 +206,15 @@ class CartSummaryBar extends StatelessWidget {
           ],
           const SizedBox(height: 16),
           KioskButton(
-            text: l10n.checkoutButton,
+            text: !canCheckout && itemsCount > 0
+                ? l10n.resolvePendingFirst
+                : l10n.checkoutButton,
             height: 54,
             icon: Icons.payments_rounded,
             isLoading: isBusy,
-            onPressed: itemsCount == 0 || isBusy ? null : onCheckout,
+            onPressed: itemsCount == 0 || isBusy || !canCheckout
+                ? null
+                : onCheckout,
           ),
         ],
       ),

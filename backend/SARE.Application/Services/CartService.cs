@@ -63,6 +63,31 @@ public class CartService(
         string? hardwareToken = null,
         CancellationToken ct = default)
     {
+        request = request with { SwVersion = TrimToNull(request.SwVersion) };
+        if (telemetryValidator is not null)
+        {
+            var valResult = await telemetryValidator.ValidateAsync(request, ct);
+            if (!valResult.IsValid)
+                throw new ValidationException(valResult.Errors);
+        }
+
+        // Uniform 401 before revealing cart existence or allowing null-token carts.
+        var cart = await cartRepository.GetByIdAsync(cartId, ct);
+        if (cart is null || string.IsNullOrWhiteSpace(cart.TokenHash) || string.IsNullOrWhiteSpace(hardwareToken)
+            || !TokenHasher.VerifyToken(hardwareToken, cart.TokenHash))
+        {
+            throw new UnauthorizedException("Cart authentication token (X-Cart-Token) is missing or invalid.", "INVALID_CART_TOKEN");
+        }
+
+        return await ApplyTelemetryAsync(cart, request, ct);
+    }
+
+    public async Task<CartTelemetryResponse> UpdateAuthenticatedTelemetryAsync(
+        string cartId,
+        UpdateCartTelemetryRequest request,
+        CancellationToken ct = default)
+    {
+        request = request with { SwVersion = TrimToNull(request.SwVersion) };
         if (telemetryValidator is not null)
         {
             var valResult = await telemetryValidator.ValidateAsync(request, ct);
@@ -73,14 +98,20 @@ public class CartService(
         var cart = await cartRepository.GetByIdAsync(cartId, ct)
             ?? throw new NotFoundException("Cart", cartId);
 
-        // التحقق من رمز مصادقة هاردوير العربة
-        if (string.IsNullOrWhiteSpace(cart.TokenHash)
-            || string.IsNullOrWhiteSpace(hardwareToken)
-            || !TokenHasher.VerifyToken(hardwareToken, cart.TokenHash))
-        {
-            throw new UnauthorizedException("Cart authentication token (X-Cart-Token) is missing or invalid.", "INVALID_CART_TOKEN");
-        }
+        return await ApplyTelemetryAsync(cart, request, ct);
+    }
 
+    private static string? TrimToNull(string? value)
+    {
+        var trimmed = value?.Trim();
+        return string.IsNullOrEmpty(trimmed) ? null : trimmed;
+    }
+
+    private async Task<CartTelemetryResponse> ApplyTelemetryAsync(
+        Cart cart,
+        UpdateCartTelemetryRequest request,
+        CancellationToken ct)
+    {
         if (request.BatteryPct is not null)
             cart.BatteryPct = request.BatteryPct;
 
@@ -88,7 +119,7 @@ public class CartService(
             cart.SwVersion = request.SwVersion;
 
         // فحص ما إذا كانت هناك جلسة تسوق نشطة على العربة حالياً
-        var activeSession = await sessions.GetActiveByCartIdAsync(cartId, ct);
+        var activeSession = await sessions.GetActiveByCartIdAsync(cart.Id, ct);
 
         // تحديث الحالة إذا تم تمريرها صراحة
         if (request.Status is not null)

@@ -16,7 +16,7 @@ For first-time hardware provisioning see [cart-registration.md](cart-registratio
 | `GET` | `/api/v1/carts/{cartId}` | `Staff` (`Staff` / `Admin`) | `200`, `401`, `403`, `404` | Read one cart's fleet status, battery, online state, and active session |
 | `PATCH` | `/api/v1/carts/{cartId}/status` | `Staff` (`Staff` / `Admin`) | `200`, `400`, `401`, `403`, `404` | Enable or disable a cart (`Active = 0`, `Disabled = 1`) |
 | `GET` | `/api/v1/carts/{cartId}/session` | `Staff` (`Staff` / `Admin`) | `200`, `401`, `403`, `404` | Read the currently open session on this cart (`404` if none) |
-| `PATCH` | `/api/v1/carts/{cartId}/telemetry` | `X-Cart-Token` | `200`, `400`, `401`, `404`, `429` | HTTP alternative to hub `UpdateCartTelemetry` (protected by `CartHardwareTelemetry` fixed-window rate limiter via `CartFleet:TelemetryRateLimitPerMinute`, default `60/min`) |
+| `PATCH` | `/api/v1/carts/{cartId}/telemetry` | `X-Cart-Token` | `200`, `400`, `401`, `429` | HTTP alternative to hub `UpdateCartTelemetry` (uniform `401 INVALID_CART_TOKEN` for unknown cart or invalid token; protected by `CartHardwareTelemetry` fixed-window rate limiter via `RateLimiting:CartHardwareTelemetryPermitLimit`, default `60/60s`) |
 
 > Fleet counters for dashboards are served by `GET /api/v1/dashboard/carts/summary` (`Staff` / `Admin`) — see [catalog-dashboard.md](catalog-dashboard.md).
 

@@ -1,14 +1,31 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
 
+import '../../features/cart/presentation/cubit/cart_cubit.dart';
+import '../../features/session/presentation/cubit/session_cubit.dart';
 import '../../l10n/app_localizations.dart';
 import '../config/kiosk_config_exports.dart';
 import '../theme/app_colors.dart';
 import 'custom_text.dart';
 import 'kiosk_button.dart';
 
-/// Displays a tactile confirmation dialog when a shopper requests store staff
-/// assistance on the 10.1" cart touchscreen.
-Future<void> showKioskStaffHelpDialog(BuildContext context) {
+/// Invokes `RequestStaff` on CartHub when an active online session exists,
+/// then displays a tactile confirmation dialog for the shopper.
+/// Falls back cleanly to the local assistance dialog on `WelcomeCheckInScreen`
+/// or when shopping offline.
+Future<void> showKioskStaffHelpDialog(BuildContext context) async {
+  try {
+    final sessionCubit = context.read<SessionCubit>();
+    final session = sessionCubit.state.session;
+    if (session != null && session.isOpen && !session.isOfflineMode) {
+      final cartCubit = context.read<CartCubit>();
+      await cartCubit.requestStaff(reason: 'CUSTOMER_REQUESTED_HELP');
+    }
+  } catch (_) {
+    // No SessionCubit/CartCubit in scope (e.g., isolated widget test).
+  }
+
+  if (!context.mounted) return;
   final l10n = AppLocalizations.of(context)!;
   final config = context.kioskConfig;
   final colors = context.colors;

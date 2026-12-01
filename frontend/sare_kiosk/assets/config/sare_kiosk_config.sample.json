@@ -5,5 +5,6 @@
   "mqtt_broker": "192.168.1.100",
   "mqtt_port": 1883,
   "is_scale_ready": true,
-  "location_name": "Main Supermarket Floor"
+  "location_name": "Main Supermarket Floor",
+  "hardware_token": null
 }
