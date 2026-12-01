@@ -18,6 +18,7 @@ class KioskCatalogProduct extends Equatable {
     required this.weightG,
     required this.icon,
     this.isProduce = false,
+    this.weightTolerancePercent,
   });
 
   final String productId;
@@ -31,12 +32,26 @@ class KioskCatalogProduct extends Equatable {
   final int weightG;
   final IconData icon;
   final bool isProduce;
+  final double? weightTolerancePercent;
+
+  double get effectiveTolerancePercent =>
+      weightTolerancePercent ?? LocalSmartCartEngine.defaultWeightTolerancePercent;
 
   String displayName(String localeCode) => localeCode == 'ar' ? nameAr : nameEn;
   String displayCategory(String localeCode) => localeCode == 'ar' ? categoryAr : categoryEn;
 
   @override
-  List<Object?> get props => [productId, variantId, barcode, nameAr, nameEn, priceMinor, weightG, isProduce];
+  List<Object?> get props => [
+        productId,
+        variantId,
+        barcode,
+        nameAr,
+        nameEn,
+        priceMinor,
+        weightG,
+        isProduce,
+        weightTolerancePercent,
+      ];
 }
 
 /// Represents a store loyalty member profile linked to an NFC card UID.
@@ -68,14 +83,32 @@ class KioskLoyaltyMember extends Equatable {
 
 /// Offline-first edge decision engine & local session store for SARE Smart Kiosk.
 ///
-/// Mirrors the exact business rules of `.NET 10` `CartService` and `SessionService`:
-/// - ±15g weight verification tolerance (`weightToleranceGrams = 15`)
+/// Mirrors the exact business rules of `.NET 10` `CartWeightPolicy` and `CartMovementService`:
+/// - Percentage-based weight verification tolerance (`defaultWeightTolerancePercent = 3.0%`,
+///   with per-SKU override and ceiling rounding `(weight * percent / 100).ceil()`)
 /// - Minor-unit integer pricing (`priceMinor`, `totalMinor`)
 /// - Identical seeded barcodes and SKUs as `DbInitializer.cs`
 class LocalSmartCartEngine {
   LocalSmartCartEngine();
 
-  static const int weightToleranceGrams = 15;
+  static const double defaultWeightTolerancePercent = 3.0;
+
+  /// Computes `[min, max]` inclusive gram bounds mirroring `CartWeightRange.For`.
+  static ({int min, int max, int allowance}) weightRangeFor(
+    int expectedWeightG, [
+    double? tolerancePercent,
+  ]) {
+    final pct = tolerancePercent ?? defaultWeightTolerancePercent;
+    final bps = (pct * 100).round();
+    final allowance = bps <= 0
+        ? 0
+        : (expectedWeightG * bps + 9999) ~/ 10000;
+    return (
+      min: max(0, expectedWeightG - allowance),
+      max: expectedWeightG + allowance,
+      allowance: allowance,
+    );
+  }
 
   /// Seeded supermarket catalog matching `DbInitializer.cs` + extended demo SKUs.
   static const List<KioskCatalogProduct> catalog = [
@@ -246,6 +279,10 @@ class LocalSmartCartEngine {
       startedAt: now,
       updatedAt: now,
       items: const [],
+      lastMovementSequence: 0,
+      basketWeightG: 0,
+      expectedBasketWeightG: 0,
+      basketState: BasketStateX.verified,
       isOfflineMode: true,
     );
     _sessions[sessionId] = session;
@@ -261,14 +298,16 @@ class LocalSmartCartEngine {
   AddItemResult processItemDetection({
     required String sessionId,
     required String barcode,
-    required int measuredWeightG,
-    String source = 'Scanner',
+    int? measuredWeightG,
+    CartItemSourceX source = CartItemSourceX.scanner,
+    bool isScaleReady = true,
   }) {
     final current = _sessions[sessionId];
     if (current == null || !current.isOpen) {
       return const AddItemResult(
         success: false,
         message: 'Active session not found.',
+        errorCode: 'SESSION_NOT_ACCESSIBLE',
       );
     }
 
@@ -277,29 +316,41 @@ class LocalSmartCartEngine {
       return AddItemResult(
         success: false,
         message: 'No active product matching barcode "$barcode".',
+        errorCode: 'UNKNOWN_BARCODE',
       );
     }
 
-    final weightDelta = (measuredWeightG - product.weightG).abs();
-    final isWeightValid = weightDelta <= weightToleranceGrams;
-
-    if (!isWeightValid) {
-      return AddItemResult(
-        success: false,
-        message:
-            'Weight mismatch! Expected ${product.weightG}g but measured ${measuredWeightG}g on ${product.nameEn}.',
-        isWeightMismatch: true,
-        expectedWeightG: product.weightG,
-        measuredWeightG: measuredWeightG,
-        itemNameAr: product.nameAr,
-        itemNameEn: product.nameEn,
+    final effectiveMeasuredG = isScaleReady ? (measuredWeightG ?? product.weightG) : null;
+    if (effectiveMeasuredG != null) {
+      final range = weightRangeFor(
+        product.weightG,
+        product.effectiveTolerancePercent,
       );
+      final isWeightValid =
+          effectiveMeasuredG >= range.min && effectiveMeasuredG <= range.max;
+
+      if (!isWeightValid) {
+        return AddItemResult(
+          success: false,
+          message:
+              'Weight mismatch! Expected ${product.weightG}g (±${range.allowance}g) but measured ${effectiveMeasuredG}g on ${product.nameEn}.',
+          isWeightMismatch: true,
+          expectedWeightG: product.weightG,
+          measuredWeightG: effectiveMeasuredG,
+          itemNameAr: product.nameAr,
+          itemNameEn: product.nameEn,
+          errorCode: 'BASKET_WEIGHT_MISMATCH',
+        );
+      }
     }
 
     final now = DateTime.now().toUtc();
     final newId = _generateGuid();
     final existingIdx =
         current.items.indexWhere((i) => i.barcode == product.barcode);
+
+    final presence =
+        isScaleReady ? BasketPresenceX.inside : BasketPresenceX.unconfirmed;
 
     final List<SessionItem> updatedItems;
     if (existingIdx >= 0) {
@@ -320,9 +371,11 @@ class LocalSmartCartEngine {
         nameAr: product.nameAr,
         nameEn: product.nameEn,
         unitPriceMinor: product.priceMinor,
-        expectedWeightG: measuredWeightG,
+        expectedWeightG: product.weightG,
         source: source,
         addedAt: now,
+        basketPresence: presence,
+        weightTolerancePercent: product.effectiveTolerancePercent,
         quantity: 1,
         mergedIds: [newId],
       );
@@ -333,19 +386,33 @@ class LocalSmartCartEngine {
         updatedItems.fold<int>(0, (sum, i) => sum + i.lineTotalMinor);
     final updatedCount =
         updatedItems.fold<int>(0, (sum, i) => sum + i.quantity);
+    final nextExpectedWeight = updatedItems
+        .where((i) => i.basketPresence == BasketPresenceX.inside)
+        .fold<int>(0, (sum, i) => sum + i.lineExpectedWeightG);
+    final nextBasketWeight = isScaleReady
+        ? (current.basketWeightG ?? current.totalExpectedWeightG) +
+            (effectiveMeasuredG ?? product.weightG)
+        : current.basketWeightG;
+
     final updatedSession = current.copyWith(
       items: updatedItems,
       itemsCount: updatedCount,
       totalMinor: updatedTotal,
       updatedAt: now,
+      lastMovementSequence: current.lastMovementSequence + 1,
+      basketWeightG: nextBasketWeight,
+      expectedBasketWeightG: isScaleReady ? nextExpectedWeight : null,
+      basketState: BasketStateX.verified,
     );
     _sessions[sessionId] = updatedSession;
 
     return AddItemResult(
       success: true,
-      message: 'Item added and weight verified (${measuredWeightG}g).',
+      message: effectiveMeasuredG != null
+          ? 'Item added and weight verified (${effectiveMeasuredG}g).'
+          : 'Item scanned (barcode mode).',
       expectedWeightG: product.weightG,
-      measuredWeightG: measuredWeightG,
+      measuredWeightG: effectiveMeasuredG,
       session: updatedSession,
       itemNameAr: product.nameAr,
       itemNameEn: product.nameEn,
@@ -382,11 +449,22 @@ class LocalSmartCartEngine {
         updatedItems.fold<int>(0, (sum, i) => sum + i.lineTotalMinor);
     final updatedCount =
         updatedItems.fold<int>(0, (sum, i) => sum + i.quantity);
+    final removedUnitWeight = existing.expectedWeightG ?? 0;
+    final nextBasketWeight = current.basketWeightG != null
+        ? max(0, current.basketWeightG! - removedUnitWeight)
+        : null;
+    final nextExpectedWeight = updatedItems
+        .where((i) => i.basketPresence == BasketPresenceX.inside)
+        .fold<int>(0, (sum, i) => sum + i.lineExpectedWeightG);
+
     final updated = current.copyWith(
       items: updatedItems,
       itemsCount: updatedCount,
       totalMinor: updatedTotal,
       updatedAt: DateTime.now().toUtc(),
+      lastMovementSequence: current.lastMovementSequence + 1,
+      basketWeightG: nextBasketWeight,
+      expectedBasketWeightG: nextExpectedWeight,
     );
     _sessions[sessionId] = updated;
     return updated;
@@ -398,6 +476,9 @@ class LocalSmartCartEngine {
   }) {
     final current = _sessions[sessionId];
     if (current == null) return null;
+    final removedItems = current.items
+        .where((i) => i.id == itemId || i.effectiveIds.contains(itemId))
+        .toList();
     final updatedItems = current.items
         .where((i) => i.id != itemId && !i.effectiveIds.contains(itemId))
         .toList();
@@ -405,10 +486,39 @@ class LocalSmartCartEngine {
         updatedItems.fold<int>(0, (sum, i) => sum + i.lineTotalMinor);
     final updatedCount =
         updatedItems.fold<int>(0, (sum, i) => sum + i.quantity);
+    final removedWeight =
+        removedItems.fold<int>(0, (sum, i) => sum + i.lineExpectedWeightG);
+    final nextBasketWeight = current.basketWeightG != null
+        ? max(0, current.basketWeightG! - removedWeight)
+        : null;
+    final nextExpectedWeight = updatedItems
+        .where((i) => i.basketPresence == BasketPresenceX.inside)
+        .fold<int>(0, (sum, i) => sum + i.lineExpectedWeightG);
+
     final updated = current.copyWith(
       items: updatedItems,
       itemsCount: updatedCount,
       totalMinor: updatedTotal,
+      updatedAt: DateTime.now().toUtc(),
+      lastMovementSequence: current.lastMovementSequence + 1,
+      basketWeightG: nextBasketWeight,
+      expectedBasketWeightG: nextExpectedWeight,
+    );
+    _sessions[sessionId] = updated;
+    return updated;
+  }
+
+  SessionSummary? attachCustomer({
+    required String sessionId,
+    required String nfcUid,
+  }) {
+    final current = _sessions[sessionId];
+    if (current == null || !current.isOpen) return null;
+    final member = resolveMember(nfcUid);
+    final updated = current.copyWith(
+      userId: member.userId,
+      userName: member.nameEn,
+      nfcUid: member.nfcUid,
       updatedAt: DateTime.now().toUtc(),
     );
     _sessions[sessionId] = updated;
@@ -420,7 +530,9 @@ class LocalSmartCartEngine {
     if (current == null) return null;
     final now = DateTime.now().toUtc();
     final closed = current.copyWith(
-      status: reason == 'abandoned' ? SessionStatusX.abandoned : SessionStatusX.closed,
+      status: reason == 'abandoned'
+          ? SessionStatusX.abandoned
+          : SessionStatusX.closed,
       closedAt: now,
       updatedAt: now,
       closeReason: reason,
@@ -430,10 +542,12 @@ class LocalSmartCartEngine {
   }
 
   CheckoutResult? checkout(String sessionId, {String paymentMethod = 'card'}) {
-    final closed = closeSession(sessionId, reason: 'closed');
+    final closed = closeSession(sessionId, reason: 'paid');
     if (closed == null) return null;
     final closedAt = closed.closedAt ?? DateTime.now().toUtc();
-    final shortId = closed.sessionId.length >= 8 ? closed.sessionId.substring(0, 8).toUpperCase() : closed.sessionId;
+    final shortId = closed.sessionId.length >= 8
+        ? closed.sessionId.substring(0, 8).toUpperCase()
+        : closed.sessionId;
     final receiptHash = 'RECEIPT_${shortId}_${closedAt.millisecondsSinceEpoch}';
     return CheckoutResult(
       sessionId: closed.sessionId,

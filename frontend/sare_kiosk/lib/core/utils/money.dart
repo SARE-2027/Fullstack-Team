@@ -22,10 +22,27 @@ abstract final class Money {
     return (amount: amount, symbol: symbol);
   }
 
-  /// 14% VAT included model: vat = total - subtotal, but shown explicitly at checkout.
-  static ({int subtotalMinor, int vatMinor}) splitVat(int totalMinor, {double vatRate = 0.14}) {
-    // total already includes VAT; derive subtotal = total / (1 + vatRate)
-    final subtotal = (totalMinor / (1 + vatRate)).round();
+  /// 14% VAT included model using exact integer basis-point arithmetic
+  /// (zero floating-point rounding drift).
+  ///
+  /// For the standard 14% (`vatBps = 1400`) rate:
+  /// `subtotal = (totalMinor * 100 + 57) ~/ 114`, `vat = totalMinor - subtotal`.
+  static ({int subtotalMinor, int vatMinor}) splitVat(
+    int totalMinor, {
+    int vatBps = 1400,
+  }) {
+    if (totalMinor <= 0) {
+      return (subtotalMinor: 0, vatMinor: 0);
+    }
+    if (vatBps <= 0) {
+      return (subtotalMinor: totalMinor, vatMinor: 0);
+    }
+    if (vatBps == 1400) {
+      final subtotal = (totalMinor * 100 + 57) ~/ 114;
+      return (subtotalMinor: subtotal, vatMinor: totalMinor - subtotal);
+    }
+    final denom = 10000 + vatBps;
+    final subtotal = (totalMinor * 10000 + (denom ~/ 2)) ~/ denom;
     return (subtotalMinor: subtotal, vatMinor: totalMinor - subtotal);
   }
 }

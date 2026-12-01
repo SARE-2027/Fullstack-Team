@@ -16,6 +16,7 @@ class KioskConfig {
     this.mqttPort = defaultMqttPort,
     this.isScaleReady = defaultIsScaleReady,
     this.locationName = defaultLocationName,
+    this.hardwareToken,
   });
 
   /// Standard zero-setup defaults for local development & single-cart demo
@@ -48,6 +49,9 @@ class KioskConfig {
   /// Name of the store section or store location where this cart operates.
   final String locationName;
 
+  /// Optional provisioned hardware token (`X-Cart-Token` / `JoinCartGroup`).
+  final String? hardwareToken;
+
   KioskConfig copyWith({
     String? cartId,
     String? cartNumber,
@@ -56,6 +60,8 @@ class KioskConfig {
     int? mqttPort,
     bool? isScaleReady,
     String? locationName,
+    String? hardwareToken,
+    bool clearHardwareToken = false,
   }) {
     return KioskConfig(
       cartId: cartId ?? this.cartId,
@@ -65,10 +71,12 @@ class KioskConfig {
       mqttPort: mqttPort ?? this.mqttPort,
       isScaleReady: isScaleReady ?? this.isScaleReady,
       locationName: locationName ?? this.locationName,
+      hardwareToken: clearHardwareToken ? null : (hardwareToken ?? this.hardwareToken),
     );
   }
 
   factory KioskConfig.fromJson(Map<String, dynamic> json) {
+    final rawToken = (json['hardware_token'] ?? json['hardwareToken'])?.toString().trim();
     return KioskConfig(
       cartId: json['cart_id']?.toString() ?? defaultCartId,
       cartNumber: json['cart_number']?.toString() ?? defaultCartNumber,
@@ -83,6 +91,7 @@ class KioskConfig {
           : (json['is_scale_ready']?.toString().toLowerCase() == 'true' ||
               json['is_scale_ready'] == null),
       locationName: json['location_name']?.toString() ?? defaultLocationName,
+      hardwareToken: (rawToken == null || rawToken.isEmpty) ? null : rawToken,
     );
   }
 
@@ -94,6 +103,8 @@ class KioskConfig {
         'mqtt_port': mqttPort,
         'is_scale_ready': isScaleReady,
         'location_name': locationName,
+        if (hardwareToken != null && hardwareToken!.isNotEmpty)
+          'hardware_token': hardwareToken,
       };
 
   @override
@@ -107,7 +118,8 @@ class KioskConfig {
           mqttBroker == other.mqttBroker &&
           mqttPort == other.mqttPort &&
           isScaleReady == other.isScaleReady &&
-          locationName == other.locationName;
+          locationName == other.locationName &&
+          hardwareToken == other.hardwareToken;
 
   @override
   int get hashCode => Object.hash(
@@ -118,9 +130,10 @@ class KioskConfig {
         mqttPort,
         isScaleReady,
         locationName,
+        hardwareToken,
       );
 
   @override
   String toString() =>
-      'KioskConfig(cartNumber: $cartNumber, cartId: $cartId, api: $apiBaseUrl, scaleReady: $isScaleReady)';
+      'KioskConfig(cartNumber: $cartNumber, cartId: $cartId, api: $apiBaseUrl, scaleReady: $isScaleReady, hasToken: ${hardwareToken != null && hardwareToken!.isNotEmpty})';
 }

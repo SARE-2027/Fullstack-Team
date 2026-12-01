@@ -23,15 +23,19 @@ class CartItemTile extends StatefulWidget {
   const CartItemTile({
     super.key,
     required this.item,
+    this.isOnlineSession = false,
     this.onRemove,
     this.onIncrement,
     this.onDecrement,
+    this.onCancelRemoval,
   });
 
   final SessionItem item;
+  final bool isOnlineSession;
   final VoidCallback? onRemove;
   final VoidCallback? onIncrement;
   final VoidCallback? onDecrement;
+  final VoidCallback? onCancelRemoval;
 
   @override
   State<CartItemTile> createState() => _CartItemTileState();
@@ -104,6 +108,16 @@ class _CartItemTileState extends State<CartItemTile>
 
   void _triggerAnimatedRemove({double slideSign = -1.0}) {
     if (_removing || widget.onRemove == null) return;
+    if (widget.isOnlineSession) {
+      // Online removal marks `removalRequestedAt` intent; card remains visible
+      // with pending-exit badge until physical exit removes the unit.
+      setState(() {
+        _dragging = false;
+        _dragOffset = 0.0;
+      });
+      widget.onRemove?.call();
+      return;
+    }
     setState(() {
       _dragging = false;
       _removing = true;
@@ -369,16 +383,32 @@ class _CartItemTileState extends State<CartItemTile>
                                   ),
                                 ],
                                 Icon(
-                                  Icons.check_circle_rounded,
+                                  widget.item.hasPendingRemoval
+                                      ? Icons.hourglass_top_rounded
+                                      : (widget.item.basketPresence ==
+                                              BasketPresenceX.unconfirmed
+                                          ? Icons.qr_code_scanner_rounded
+                                          : Icons.check_circle_rounded),
                                   size: 13.5,
-                                  color: colors.verified,
+                                  color: widget.item.hasPendingRemoval
+                                      ? colors.warning
+                                      : (widget.item.basketPresence ==
+                                              BasketPresenceX.unconfirmed
+                                          ? colors.info
+                                          : colors.verified),
                                 ),
                                 const SizedBox(width: 4),
                                 CustomText(
-                                  l10n.toleranceBadge,
+                                  widget.item.hasPendingRemoval
+                                      ? (widget.item.pendingRemovalCount > 1
+                                          ? '${l10n.removalPendingBadge} (×${KioskFormatter.formatNumber(widget.item.pendingRemovalCount, locale)})'
+                                          : l10n.removalPendingBadge)
+                                      : l10n.toleranceBadge,
                                   fontSize: 11.5,
                                   fontWeight: FontWeight.w600,
-                                  color: colors.verified,
+                                  color: widget.item.hasPendingRemoval
+                                      ? colors.warning
+                                      : colors.verified,
                                 ),
                                 if (qty > 1) ...[
                                   Padding(
@@ -446,7 +476,50 @@ class _CartItemTileState extends State<CartItemTile>
                           amountSize: 18,
                         ),
                       ),
-                      if (widget.onRemove != null) ...[
+                      if (widget.item.hasPendingRemoval &&
+                          widget.onCancelRemoval != null) ...[
+                        const SizedBox(width: 10),
+                        Material(
+                          color: Colors.transparent,
+                          child: InkWell(
+                            onTap: widget.onCancelRemoval,
+                            borderRadius: BorderRadius.circular(10),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 11,
+                                vertical: 8,
+                              ),
+                              decoration: BoxDecoration(
+                                color: colors.warning.withValues(alpha: 0.14),
+                                borderRadius: BorderRadius.circular(10),
+                                border: Border.all(
+                                  color: colors.warning.withValues(alpha: 0.36),
+                                ),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(
+                                    Icons.undo_rounded,
+                                    size: 16,
+                                    color: colors.warning,
+                                  ),
+                                  const SizedBox(width: 4),
+                                  CustomText(
+                                    l10n.cancelRemoval,
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w700,
+                                    color: colors.warning,
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                      if (widget.onRemove != null &&
+                          !(widget.isOnlineSession &&
+                              widget.item.allPendingRemoval)) ...[
                         const SizedBox(width: 12),
                         Material(
                           color: Colors.transparent,
