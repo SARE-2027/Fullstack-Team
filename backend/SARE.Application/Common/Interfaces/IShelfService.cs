@@ -6,6 +6,7 @@ namespace SARE.Application.Common.Interfaces;
 public interface IShelfService
 {
     Task<ShelfRegistrationResponse> RegisterShelfAsync(CreateShelfRequest request, CancellationToken ct = default);
+    Task<ShelfTokenRotationResponse> RotateShelfTokenAsync(string shelfId, CancellationToken ct = default);
     Task<PagedResponse<ShelfSummaryResponse>> GetShelvesAsync(ShelfQuery query, CancellationToken ct = default);
     Task<ShelfSummaryResponse> GetShelfSummaryAsync(string shelfId, CancellationToken ct = default);
     Task<ShelfSummaryResponse> AssignVariantAsync(string shelfId, AssignShelfVariantRequest request, CancellationToken ct = default);

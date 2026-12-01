@@ -5,6 +5,7 @@ namespace SARE.Application.Common.Interfaces;
 public interface ICartService
 {
     Task<CartRegistrationResponse> RegisterCartAsync(CreateCartRequest request, CancellationToken cancellationToken = default);
+    Task<CartTokenRotationResponse> RotateCartTokenAsync(string cartId, CancellationToken cancellationToken = default);
     Task<CartTelemetryResponse> UpdateCartTelemetryAsync(
         string cartId,
         UpdateCartTelemetryRequest request,

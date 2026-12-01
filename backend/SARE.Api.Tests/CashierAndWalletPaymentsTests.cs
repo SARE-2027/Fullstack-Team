@@ -228,6 +228,58 @@ public sealed class CashierAndWalletPaymentsTests : IAsyncLifetime
         Assert.Equal(-6500, finalWallet.RecentEntries[0].AmountDeltaMinor);
     }
 
+    [Fact]
+    public async Task InstantPaymentBroadcastsCartUpdatedAndClosingSessionNotifiesCashierQueue()
+    {
+        var cartUpdates = Channel.CreateUnbounded<CartFleetItemResponse>();
+        var cashierUpdates = Channel.CreateUnbounded<CashierQueueItemResponse>();
+
+        await using var staffHub = CreateHub(_factory.CreateToken(UserRoles.Staff, subject: _staffId.ToString()));
+        staffHub.On<CartFleetItemResponse>("CartUpdated", item => cartUpdates.Writer.TryWrite(item));
+        staffHub.On<CashierQueueItemResponse>("CashierPaymentUpdated", item => cashierUpdates.Writer.TryWrite(item));
+        await staffHub.StartAsync();
+        await staffHub.InvokeAsync("JoinSessionsGroup");
+        await staffHub.InvokeAsync("JoinCashierQueueGroup");
+
+        await using var cartHub = CreateHub();
+        await cartHub.StartAsync();
+        await cartHub.InvokeAsync<CartSummaryResponse?>("JoinCartGroup", CartId, CartToken);
+
+        // 1. Open session, add item, initiate CASH payment -> cashier sees Pending, then staff closes session -> cashier sees Cancelled!
+        var session1 = await cartHub.InvokeAsync<CartSummaryResponse>("StartSession", new CartStartSessionRequest());
+        await AddOneItemAsync(cartHub, session1.SessionId, sequence: 1);
+
+        var cashInit = await cartHub.InvokeAsync<PaymentInitiationResponse>(
+            "InitiatePayment", session1.SessionId, new InitiatePaymentRequest("cash", IdempotencyKey: "close-cancel-test"));
+        Assert.Equal(PaymentStatus.Pending, cashInit.Payment.Status);
+        var pendingPush = await ReadWithTimeoutAsync(cashierUpdates.Reader);
+        Assert.Equal(PaymentStatus.Pending, pendingPush.Status);
+
+        _client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", _factory.CreateToken(UserRoles.Staff, subject: _staffId.ToString()));
+        var closeResp = await _client.PostAsJsonAsync($"/api/v1/sessions/{session1.SessionId}/close", new CloseSessionRequest(_staffId, CloseReason.StaffClosed));
+        Assert.Equal(HttpStatusCode.OK, closeResp.StatusCode);
+
+        var cancelledPush = await ReadWithTimeoutAsync(cashierUpdates.Reader);
+        Assert.Equal(cashInit.Payment.Id, cancelledPush.PaymentId);
+        Assert.Equal(PaymentStatus.Cancelled, cancelledPush.Status);
+
+        // Drain any prior CartUpdated messages before testing instant payment broadcast
+        while (cartUpdates.Reader.TryRead(out _)) { }
+
+        // 2. Open second session, add item, pay with mock_instant -> CartUpdated MUST broadcast HasActiveSession == false
+        var session2 = await cartHub.InvokeAsync<CartSummaryResponse>("StartSession", new CartStartSessionRequest());
+        await AddOneItemAsync(cartHub, session2.SessionId, sequence: 1);
+        while (cartUpdates.Reader.TryRead(out _)) { }
+
+        var instant = await cartHub.InvokeAsync<PaymentInitiationResponse>(
+            "InitiatePayment", session2.SessionId, new InitiatePaymentRequest("mock_instant", IdempotencyKey: "instant-cart-update"));
+        Assert.Equal(PaymentStatus.Succeeded, instant.Payment.Status);
+
+        var afterInstant = await ReadWithTimeoutAsync(cartUpdates.Reader);
+        Assert.Equal(CartId, afterInstant.CartId);
+        Assert.False(afterInstant.HasActiveSession);
+    }
+
     private HubConnection CreateHub(string? bearerToken = null) =>
         new HubConnectionBuilder()
             .WithUrl(new Uri(_factory.Server.BaseAddress, "/hubs/cart"), options =>

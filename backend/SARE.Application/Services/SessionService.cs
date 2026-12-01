@@ -6,8 +6,10 @@ using ValidationException = SARE.Application.Common.Exceptions.ValidationExcepti
 using SARE.Application.Common.Interfaces;
 using SARE.Application.Common.Interfaces.Payments;
 using SARE.Application.DTOs.Cart;
+using SARE.Application.DTOs.Payments;
 using SARE.Domain.Cart;
 using SARE.Domain.Enums;
+using SARE.Domain.Payments;
 using SARE.Domain.Users;
 
 namespace SARE.Application.Services;
@@ -22,6 +24,8 @@ public class SessionService(
     IValidator<CloseSessionRequest>? closeValidator = null,
     IValidator<SessionQuery>? queryValidator = null,
     IPaymentRepository? payments = null,
+    IPaymentNotificationService? paymentNotifications = null,
+    IPaymentMethodRegistry? paymentRegistry = null,
     TimeProvider? timeProvider = null) : ISessionService
 {
     private DateTime UtcNow() => (timeProvider ?? TimeProvider.System).GetUtcNow().UtcDateTime;
@@ -184,6 +188,7 @@ public class SessionService(
             cart.Status = CartStatus.Disabled;
         }
 
+        PaymentTransaction? cancelledPayment = null;
         await uow.ExecuteTransactionAsync(async () =>
         {
             await sessions.UpdateAsync(session, ct);
@@ -201,6 +206,7 @@ public class SessionService(
                     pendingPayment.FailureReason = "Pending payment cancelled because the session was closed.";
                     pendingPayment.UpdatedAtUtc = now;
                     await payments.UpdateTransactionAsync(pendingPayment, ct);
+                    cancelledPayment = pendingPayment;
                 }
             }
         }, ct);
@@ -210,6 +216,30 @@ public class SessionService(
 
         await cartNotifications.NotifySessionUpdatedAsync(summary, ct);
         await PublishCartUpdatedAsync(session.CartId, ct);
+
+        if (cancelledPayment is not null && paymentNotifications is not null
+            && (paymentRegistry is null
+                || paymentRegistry.Find(cancelledPayment.ProviderKey)?.Capabilities.SupportsManualConfirmation == true))
+        {
+            await paymentNotifications.NotifyCashierPaymentUpdatedAsync(new CashierQueueItemResponse(
+                cancelledPayment.Id,
+                cancelledPayment.Purpose,
+                cancelledPayment.SessionId,
+                summary.CartId,
+                cancelledPayment.UserId,
+                summary.UserName,
+                cancelledPayment.PaymentMethodCode,
+                cancelledPayment.ProviderKey,
+                cancelledPayment.AmountMinor,
+                cancelledPayment.Currency,
+                cancelledPayment.Status,
+                cancelledPayment.ReferenceCode,
+                cancelledPayment.CustomerSubmittedAtUtc,
+                cancelledPayment.SenderIdentifier,
+                cancelledPayment.SenderReference,
+                cancelledPayment.ExpiresAtUtc,
+                cancelledPayment.CreatedAtUtc), ct);
+        }
 
         return summary;
     }

@@ -45,6 +45,18 @@ public class CartService(
         return new CartRegistrationResponse(cart.Id, hardwareToken, "active", cart.SwVersion);
     }
 
+    public async Task<CartTokenRotationResponse> RotateCartTokenAsync(string cartId, CancellationToken cancellationToken = default)
+    {
+        var cart = await cartRepository.GetByIdAsync(cartId, cancellationToken)
+            ?? throw new NotFoundException("Cart", cartId);
+
+        var hardwareToken = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32));
+        cart.TokenHash = TokenHasher.HashToken(hardwareToken);
+        await cartRepository.UpdateAsync(cart, cancellationToken);
+
+        return new CartTokenRotationResponse(cart.Id, hardwareToken, UtcNow());
+    }
+
     public async Task<CartTelemetryResponse> UpdateCartTelemetryAsync(
         string cartId,
         UpdateCartTelemetryRequest request,
@@ -62,12 +74,11 @@ public class CartService(
             ?? throw new NotFoundException("Cart", cartId);
 
         // التحقق من رمز مصادقة هاردوير العربة
-        if (!string.IsNullOrWhiteSpace(cart.TokenHash))
+        if (string.IsNullOrWhiteSpace(cart.TokenHash)
+            || string.IsNullOrWhiteSpace(hardwareToken)
+            || !TokenHasher.VerifyToken(hardwareToken, cart.TokenHash))
         {
-            if (string.IsNullOrWhiteSpace(hardwareToken) || !TokenHasher.VerifyToken(hardwareToken, cart.TokenHash))
-            {
-                throw new UnauthorizedException("رمز مصادقة العربة (X-Cart-Token) غير صالح أو مفقود", "INVALID_CART_TOKEN");
-            }
+            throw new UnauthorizedException("رمز مصادقة العربة (X-Cart-Token) غير صالح أو مفقود", "INVALID_CART_TOKEN");
         }
 
         if (request.BatteryPct is not null)

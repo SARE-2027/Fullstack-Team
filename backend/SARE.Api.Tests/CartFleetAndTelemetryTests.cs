@@ -278,6 +278,94 @@ public sealed class CartFleetAndTelemetryTests : IAsyncLifetime
         Assert.Equal(1, summary.Offline);
     }
 
+    [Fact]
+    public async Task TelemetryRejectsCartWithMissingTokenHash()
+    {
+        await _factory.InDatabaseAsync(async db =>
+        {
+            db.Carts.Add(new Domain.Cart.Cart { Id = "UNPROVISIONED-CART", TokenHash = string.Empty, BatteryPct = 90 });
+            await db.SaveChangesAsync();
+        });
+
+        using var anonClient = _factory.CreateClient();
+        var response = await anonClient.PatchAsJsonAsync(
+            "/api/v1/carts/UNPROVISIONED-CART/telemetry",
+            new UpdateCartTelemetryRequest(BatteryPct: 5, SwVersion: null, Status: CartStatus.Disabled));
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+
+        AuthorizeAs(UserRoles.Staff);
+        var cart = (await _client.GetFromJsonAsync<CartFleetItemResponse>("/api/v1/carts/UNPROVISIONED-CART"))!;
+        Assert.Equal("active", cart.Status);
+        Assert.Equal((short)90, cart.BatteryPct);
+    }
+
+    [Fact]
+    public async Task CartTelemetryEnforcesRateLimitWhenConfigured()
+    {
+        await using var limitedFactory = new CatalogApiFactory
+        {
+            TimeProviderOverride = _clock,
+            CartTelemetryRateLimitPerMinute = 2
+        };
+        await limitedFactory.InDatabaseAsync(async db => await db.Database.EnsureCreatedAsync());
+        using var adminClient = limitedFactory.CreateClient();
+        adminClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", limitedFactory.CreateToken(UserRoles.Admin));
+
+        var created = (await (await adminClient.PostAsJsonAsync("/api/v1/carts", new CreateCartRequest("1.0")))
+            .Content.ReadFromJsonAsync<CartRegistrationResponse>())!;
+
+        using var deviceClient = limitedFactory.CreateClient();
+        deviceClient.DefaultRequestHeaders.Add("X-Cart-Token", created.HardwareToken);
+
+        Assert.Equal(HttpStatusCode.OK, (await deviceClient.PatchAsJsonAsync($"/api/v1/carts/{created.CartId}/telemetry",
+            new UpdateCartTelemetryRequest(90, null))).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await deviceClient.PatchAsJsonAsync($"/api/v1/carts/{created.CartId}/telemetry",
+            new UpdateCartTelemetryRequest(89, null))).StatusCode);
+        Assert.Equal(HttpStatusCode.TooManyRequests, (await deviceClient.PatchAsJsonAsync($"/api/v1/carts/{created.CartId}/telemetry",
+            new UpdateCartTelemetryRequest(88, null))).StatusCode);
+    }
+
+    [Fact]
+    public async Task RotateCartTokenRequiresAdminReturnsNoStoreAndRevokesOldTokenImmediately()
+    {
+        AuthorizeAs(UserRoles.Admin);
+        var created = (await (await _client.PostAsJsonAsync("/api/v1/carts", new CreateCartRequest("1.0")))
+            .Content.ReadFromJsonAsync<CartRegistrationResponse>())!;
+
+        // Staff cannot rotate hardware tokens
+        AuthorizeAs(UserRoles.Staff);
+        Assert.Equal(HttpStatusCode.Forbidden,
+            (await _client.PostAsync($"/api/v1/carts/{created.CartId}/rotate-token", content: null)).StatusCode);
+
+        // Admin rotates token -> Cache-Control: no-store + new 64-char hex token
+        AuthorizeAs(UserRoles.Admin);
+        var rotateResp = await _client.PostAsync($"/api/v1/carts/{created.CartId}/rotate-token", content: null);
+        Assert.Equal(HttpStatusCode.OK, rotateResp.StatusCode);
+        Assert.True(rotateResp.Headers.CacheControl?.NoStore);
+        var rotated = (await rotateResp.Content.ReadFromJsonAsync<CartTokenRotationResponse>())!;
+        Assert.Equal(created.CartId, rotated.CartId);
+        Assert.Equal(64, rotated.HardwareToken.Length);
+        Assert.NotEqual(created.HardwareToken, rotated.HardwareToken);
+
+        // Old token rejected immediately on HTTP telemetry and SignalR
+        using var oldClient = _factory.CreateClient();
+        oldClient.DefaultRequestHeaders.Add("X-Cart-Token", created.HardwareToken);
+        Assert.Equal(HttpStatusCode.Unauthorized,
+            (await oldClient.PatchAsJsonAsync($"/api/v1/carts/{created.CartId}/telemetry", new UpdateCartTelemetryRequest(80, null))).StatusCode);
+
+        // New token works immediately on HTTP telemetry and SignalR
+        using var newClient = _factory.CreateClient();
+        newClient.DefaultRequestHeaders.Add("X-Cart-Token", rotated.HardwareToken);
+        Assert.Equal(HttpStatusCode.OK,
+            (await newClient.PatchAsJsonAsync($"/api/v1/carts/{created.CartId}/telemetry", new UpdateCartTelemetryRequest(80, null))).StatusCode);
+
+        await using var cartHub = CreateHub();
+        await cartHub.StartAsync();
+        await Assert.ThrowsAsync<HubException>(() =>
+            cartHub.InvokeAsync<CartSummaryResponse?>("JoinCartGroup", created.CartId, created.HardwareToken));
+        Assert.Null(await cartHub.InvokeAsync<CartSummaryResponse?>("JoinCartGroup", created.CartId, rotated.HardwareToken));
+    }
+
     private sealed class MutableTimeProvider(DateTimeOffset start) : TimeProvider
     {
         private DateTimeOffset _utcNow = start;

@@ -75,7 +75,8 @@ All commands except `RegisterShelf` require a prior `JoinShelfGroup` on the same
 
 | Method | Endpoint | Policy / Auth | Description |
 | --- | --- | --- | --- |
-| `POST` | `/api/v1/shelves` | `Admin` | Manually register a shelf (`201 Created`, `Cache-Control: no-store`) |
+| `POST` | `/api/v1/shelves` | `Admin` | Manually register a shelf (`201 Created`, `Cache-Control: no-store`, broadcasts `ShelfUpdated`) |
+| `POST` | `/api/v1/shelves/{shelfId}/rotate-token` | `Admin` | Rotate a shelf's hardware token (`200 OK`, `Cache-Control: no-store`); immediately revokes the previous token |
 | `PUT` | `/api/v1/shelves/{shelfId}/variant` | `Admin` | Assign/change variant, low-stock threshold, and label (closes previous variant's open movements) |
 | `GET` | `/api/v1/shelves` | `Staff` (`Staff` / `Admin`) | Paged shelf list (`?page=&pageSize=&status=&lowStockOnly=&onlineOnly=&search=`) returning `PagedResponse<ShelfSummaryResponse>` |
 | `GET` | `/api/v1/shelves/{shelfId}` | `Staff` (`Staff` / `Admin`) | Single shelf summary, stock, and health |

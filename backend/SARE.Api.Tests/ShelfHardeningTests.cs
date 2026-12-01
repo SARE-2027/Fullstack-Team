@@ -403,6 +403,75 @@ public sealed class ShelfHardeningTests : IAsyncLifetime
             new UpdateShelfTelemetryRequest(BatteryPct: 88))).StatusCode);
     }
 
+    [Theory]
+    [InlineData("page=0")]
+    [InlineData("pageSize=0")]
+    [InlineData("pageSize=201")]
+    [InlineData("page=2147483647&pageSize=100")]
+    public async Task InvalidShelfQueriesReturnBadRequest(string query)
+    {
+        var response = await _client.GetAsync($"/api/v1/shelves?{query}");
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task RegisterShelfBroadcastsShelfUpdatedAndRotateShelfTokenRevokesOldToken()
+    {
+        var updates = new System.Collections.Concurrent.ConcurrentQueue<ShelfSummaryResponse>();
+        await using var staffHub = new HubConnectionBuilder()
+            .WithUrl(new Uri(_factory.Server.BaseAddress, "/hubs/shelf"), options =>
+            {
+                options.HttpMessageHandlerFactory = _ => _factory.Server.CreateHandler();
+                options.AccessTokenProvider = () => Task.FromResult<string?>(_factory.CreateToken("Staff"));
+            }).Build();
+        staffHub.On<ShelfSummaryResponse>("ShelfUpdated", s => updates.Enqueue(s));
+        await staffHub.StartAsync();
+        await staffHub.InvokeAsync("JoinShelvesGroup");
+
+        var createResp = await _client.PostAsJsonAsync("/api/v1/shelves", new CreateShelfRequest("Live-Reg-Shelf"));
+        Assert.Equal(HttpStatusCode.Created, createResp.StatusCode);
+        var created = (await createResp.Content.ReadFromJsonAsync<ShelfRegistrationResponse>())!;
+
+        // Wait briefly for live ShelfUpdated emitted by RegisterShelfAsync
+        var deadline = DateTime.UtcNow.AddSeconds(5);
+        ShelfSummaryResponse? received = null;
+        while (DateTime.UtcNow < deadline && received is null)
+        {
+            while (updates.TryDequeue(out var item))
+            {
+                if (item.ShelfId == created.ShelfId) { received = item; break; }
+            }
+            if (received is null) await Task.Delay(25);
+        }
+        Assert.NotNull(received);
+        Assert.Equal("Live-Reg-Shelf", received.Label);
+
+        // Staff cannot rotate shelf token
+        using var staffClient = _factory.CreateClient();
+        staffClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", _factory.CreateToken("Staff"));
+        Assert.Equal(HttpStatusCode.Forbidden,
+            (await staffClient.PostAsync($"/api/v1/shelves/{created.ShelfId}/rotate-token", content: null)).StatusCode);
+
+        // Admin rotates token -> no-store, old token fails immediately, new token works
+        var rotateResp = await _client.PostAsync($"/api/v1/shelves/{created.ShelfId}/rotate-token", content: null);
+        Assert.Equal(HttpStatusCode.OK, rotateResp.StatusCode);
+        Assert.True(rotateResp.Headers.CacheControl?.NoStore);
+        var rotated = (await rotateResp.Content.ReadFromJsonAsync<ShelfTokenRotationResponse>())!;
+        Assert.Equal(created.ShelfId, rotated.ShelfId);
+        Assert.Equal(64, rotated.HardwareToken.Length);
+        Assert.NotEqual(created.HardwareToken, rotated.HardwareToken);
+
+        using var oldDevice = _factory.CreateClient();
+        oldDevice.DefaultRequestHeaders.Add("X-Shelf-Token", created.HardwareToken);
+        Assert.Equal(HttpStatusCode.Unauthorized,
+            (await oldDevice.PatchAsJsonAsync($"/api/v1/shelves/{created.ShelfId}/telemetry", new UpdateShelfTelemetryRequest(BatteryPct: 80))).StatusCode);
+
+        using var newDevice = _factory.CreateClient();
+        newDevice.DefaultRequestHeaders.Add("X-Shelf-Token", rotated.HardwareToken);
+        Assert.Equal(HttpStatusCode.OK,
+            (await newDevice.PatchAsJsonAsync($"/api/v1/shelves/{created.ShelfId}/telemetry", new UpdateShelfTelemetryRequest(BatteryPct: 80))).StatusCode);
+    }
+
     [Fact]
     public async Task CorrelationServiceRetriesOnOptimisticConcurrencyConflictWithoutLostUpdate()
     {

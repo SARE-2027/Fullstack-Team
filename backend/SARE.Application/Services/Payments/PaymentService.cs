@@ -209,6 +209,7 @@ public sealed partial class PaymentService(
 
         if (transaction.Status == PaymentStatus.Succeeded && !string.IsNullOrWhiteSpace(transaction.ReceiptNumber))
         {
+            await PublishCartUpdatedAsync(summary.CartId, now, ct);
             await cartNotifications.NotifyCheckoutSuccessAsync(
                 summary.CartId, summary.SessionId, transaction.AmountMinor, transaction.ReceiptNumber);
         }

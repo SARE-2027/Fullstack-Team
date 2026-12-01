@@ -36,6 +36,7 @@ public sealed class CatalogApiFactory : WebApplicationFactory<Program>
     public bool SimulateShelfMovementRace { get; set; }
     public bool EnableAsyncShelfCorrelation { get; init; }
     public int? ShelfTelemetryRateLimitPerMinute { get; init; }
+    public int? CartTelemetryRateLimitPerMinute { get; init; }
     public bool UseApplicationJwt { get; init; }
     public bool EnableMockProvider { get; init; } = true;
     public string TransferInboxSecret { get; init; } = "test-transfer-inbox-secret";
@@ -51,6 +52,7 @@ public sealed class CatalogApiFactory : WebApplicationFactory<Program>
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         builder.UseEnvironment("Testing");
+        builder.UseSetting("CartFleet:TelemetryRateLimitPerMinute", (CartTelemetryRateLimitPerMinute ?? 0).ToString());
         builder.ConfigureServices(services =>
         {
             services.RemoveAll<AppDbContext>();

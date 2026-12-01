@@ -285,6 +285,10 @@ Content-Type: application/json
   "swVersion": "pi-v1"
 }
 
+### Carts (Admin): rotate cart hardware token (revokes previous token)
+POST {{baseUrl}}/api/v1/carts/{{cartId}}/rotate-token
+Authorization: Bearer {{adminToken}}
+
 ### Carts (Staff/Admin): list cart fleet
 GET {{baseUrl}}/api/v1/carts
 Authorization: Bearer {{staffToken}}
@@ -326,6 +330,10 @@ Content-Type: application/json
   "lowStockThreshold": 3,
   "swVersion": "esp32-v1"
 }
+
+### Shelves (Admin): rotate shelf hardware token (revokes previous token)
+POST {{baseUrl}}/api/v1/shelves/{{shelfId}}/rotate-token
+Authorization: Bearer {{adminToken}}
 
 ### Shelves (Staff/Admin): list shelves
 GET {{baseUrl}}/api/v1/shelves?page=1&pageSize=20

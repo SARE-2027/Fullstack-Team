@@ -53,6 +53,25 @@ public static class ServiceCollectionExtensions
                         AutoReplenishment = true
                     });
             });
+            options.AddPolicy("CartHardwareTelemetry", httpContext =>
+            {
+                var limit = httpContext.RequestServices.GetRequiredService<IConfiguration>()
+                    .GetValue<int?>("CartFleet:TelemetryRateLimitPerMinute") ?? 60;
+                if (limit <= 0)
+                    return RateLimitPartition.GetNoLimiter("disabled");
+
+                var cartId = httpContext.Request.RouteValues["cartId"]?.ToString() ?? "unknown";
+                var remoteIp = httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+                return RateLimitPartition.GetFixedWindowLimiter(
+                    partitionKey: $"{cartId}:{remoteIp}",
+                    factory: _ => new FixedWindowRateLimiterOptions
+                    {
+                        PermitLimit = limit,
+                        Window = TimeSpan.FromMinutes(1),
+                        QueueLimit = 0,
+                        AutoReplenishment = true
+                    });
+            });
         });
 
         services.AddControllers();

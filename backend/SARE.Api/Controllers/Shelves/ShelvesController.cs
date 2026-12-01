@@ -19,6 +19,13 @@ public sealed class ShelvesController(IShelfService service) : ControllerBase
         [FromBody] CreateShelfRequest request, CancellationToken ct) =>
         StatusCode(StatusCodes.Status201Created, await service.RegisterShelfAsync(request, ct));
 
+    [HttpPost("{shelfId}/rotate-token")]
+    [Authorize(Policy = AuthorizationPolicies.Admin)]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    public async Task<ActionResult<ShelfTokenRotationResponse>> RotateToken(
+        string shelfId, CancellationToken ct) =>
+        Ok(await service.RotateShelfTokenAsync(shelfId, ct));
+
     [HttpGet]
     [Authorize(Policy = AuthorizationPolicies.Staff)]
     public async Task<ActionResult<PagedResponse<ShelfSummaryResponse>>> List(

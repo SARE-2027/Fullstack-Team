@@ -9,6 +9,9 @@ public record ShelfRegistrationResponse(
     string ShelfId, string HardwareToken, string Status, string? Label, Guid? VariantId,
     int LowStockThreshold, string? SwVersion);
 
+public record ShelfTokenRotationResponse(
+    string ShelfId, string HardwareToken, DateTime RotatedAtUtc);
+
 public record AssignShelfVariantRequest(Guid? VariantId, int? LowStockThreshold = null, string? Label = null);
 
 public record UpdateShelfStatusRequest(ShelfStatus Status);

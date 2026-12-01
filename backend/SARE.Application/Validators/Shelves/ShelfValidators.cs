@@ -43,6 +43,22 @@ public sealed class UpdateShelfTelemetryRequestValidator : AbstractValidator<Upd
     }
 }
 
+public sealed class ShelfQueryValidator : AbstractValidator<ShelfQuery>
+{
+    public ShelfQueryValidator()
+    {
+        RuleFor(x => x.Status).IsInEnum().When(x => x.Status.HasValue);
+        RuleFor(x => x.Search).MaximumLength(150);
+        RuleFor(x => x.Page).GreaterThanOrEqualTo(1);
+        RuleFor(x => x.PageSize).InclusiveBetween(1, 200);
+        RuleFor(x => x)
+            .Must(x => (long)(x.Page - 1) * x.PageSize <= int.MaxValue)
+            .When(x => x.Page >= 1 && x.PageSize is >= 1 and <= 200)
+            .OverridePropertyName(nameof(ShelfQuery.Page))
+            .WithMessage("The requested page is too large.");
+    }
+}
+
 public sealed class ReportShelfMovementRequestValidator : AbstractValidator<ReportShelfMovementRequest>
 {
     public ReportShelfMovementRequestValidator(TimeProvider time)

@@ -27,6 +27,7 @@ public sealed class ShelfService(
     IValidator<UpdateShelfStatusRequest> statusValidator,
     IValidator<UpdateShelfTelemetryRequest> telemetryValidator,
     IValidator<ReportShelfMovementRequest> movementValidator,
+    IValidator<ShelfQuery>? queryValidator = null,
     IHardwarePresenceTracker? presenceTracker = null) : IShelfService
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
@@ -48,12 +49,25 @@ public sealed class ShelfService(
             LowStockThreshold = request.LowStockThreshold ?? 2
         };
         await shelves.AddAsync(shelf, ct);
+        await PublishShelfAsync(shelf.Id, [], ct);
         return new ShelfRegistrationResponse(shelf.Id, hardwareToken, "active", shelf.Label, shelf.VariantId,
             shelf.LowStockThreshold, shelf.SwVersion);
     }
 
+    public async Task<ShelfTokenRotationResponse> RotateShelfTokenAsync(string shelfId, CancellationToken ct = default)
+    {
+        var shelf = await RequireShelfAsync(shelfId, ct);
+        var hardwareToken = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32));
+        shelf.TokenHash = TokenHasher.HashToken(hardwareToken);
+        await shelves.SaveChangesAsync(ct);
+        return new ShelfTokenRotationResponse(shelf.Id, hardwareToken, Now());
+    }
+
     public async Task<PagedResponse<ShelfSummaryResponse>> GetShelvesAsync(ShelfQuery query, CancellationToken ct = default)
     {
+        if (queryValidator is not null)
+            await queryValidator.ValidateAndThrowAsync(query, ct);
+
         var now = Now();
         var opts = options.Value;
         var page = Math.Max(1, query.Page);

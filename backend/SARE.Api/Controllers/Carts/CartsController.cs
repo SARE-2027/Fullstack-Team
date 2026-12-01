@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using SARE.Api.Authorization;
 using SARE.Application.Common.Interfaces;
 using SARE.Application.DTOs.Cart;
@@ -21,6 +22,13 @@ public sealed class CartsController(
         var cart = await service.RegisterCartAsync(request, ct);
         return StatusCode(StatusCodes.Status201Created, cart);
     }
+
+    [HttpPost("{cartId}/rotate-token")]
+    [Authorize(Policy = AuthorizationPolicies.Admin)]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    public async Task<ActionResult<CartTokenRotationResponse>> RotateToken(
+        string cartId, CancellationToken ct) =>
+        Ok(await service.RotateCartTokenAsync(cartId, ct));
 
     [HttpGet]
     [Authorize(Policy = AuthorizationPolicies.Staff)]
@@ -44,9 +52,10 @@ public sealed class CartsController(
         string cartId, CancellationToken ct) =>
         Ok(await sessionService.GetActiveSessionByCartIdAsync(cartId, ct));
 
-    // Hardware telemetry authenticated via X-Cart-Token.
+    // Hardware telemetry authenticated via X-Cart-Token and protected by rate limiting.
     [HttpPatch("{cartId}/telemetry")]
     [AllowAnonymous]
+    [EnableRateLimiting("CartHardwareTelemetry")]
     public async Task<ActionResult<CartTelemetryResponse>> UpdateTelemetry(
         string cartId,
         [FromBody] UpdateCartTelemetryRequest request,

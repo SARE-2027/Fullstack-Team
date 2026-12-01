@@ -35,3 +35,9 @@ public sealed record CartDashboardSummaryResponse(
 );
 
 public sealed record UpdateCartStatusRequest(CartStatus Status);
+
+public sealed record CartTokenRotationResponse(
+    string CartId,
+    string HardwareToken,
+    DateTime RotatedAtUtc
+);
