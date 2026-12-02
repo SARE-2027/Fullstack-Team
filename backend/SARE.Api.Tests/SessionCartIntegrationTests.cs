@@ -7,7 +7,10 @@ using Microsoft.AspNetCore.SignalR;
 using Microsoft.AspNetCore.SignalR.Client;
 using Microsoft.AspNetCore.Http.Connections;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using SARE.Api.Services;
 using SARE.Application.Common.DTOs;
+using SARE.Application.Common.Interfaces;
 using SARE.Application.Common.Security;
 using SARE.Application.DTOs.Cart;
 using SARE.Domain.Cart;
@@ -657,6 +660,177 @@ public sealed class SessionCartIntegrationTests : IAsyncLifetime
         Assert.Equal(HttpStatusCode.OK, closeLow.StatusCode);
         await _factory.InDatabaseAsync(async db =>
             Assert.Equal(CartStatus.Disabled, (await db.Carts.SingleAsync(c => c.Id == CartId)).Status));
+    }
+
+    [Fact]
+    public async Task StartSessionTrimsLeadingAndTrailingWhitespaceFromNfcUid()
+    {
+        var started = await StartAsync(new StartSessionRequest(CartId, NfcUid: "  NFC-TEST\r\n "));
+        Assert.Equal(_userId, started.UserId);
+        Assert.Equal("Customer", started.UserName);
+    }
+
+    [Fact]
+    public async Task CartHubReturnsDetailedFieldErrorsForApplicationValidationExceptions()
+    {
+        await using var hub = CreateHub();
+        await hub.StartAsync();
+        await hub.InvokeAsync("JoinCartGroup", CartId, CartToken);
+
+        var ex = await Assert.ThrowsAsync<HubException>(() =>
+            hub.InvokeAsync<CartSummaryResponse>("StartSession", new CartStartSessionRequest(new string('X', 65))));
+        Assert.Contains("VALIDATION_FAILED", ex.Message);
+        Assert.DoesNotContain("One or more validation errors occurred.", ex.Message);
+    }
+
+    [Fact]
+    public async Task RotateCartTokenEvictsActiveSignalRConnectionFromBroadcastGroups()
+    {
+        await using var hub = CreateHub();
+        var updates = ListenForSessionUpdates(hub);
+        await hub.StartAsync();
+        await hub.InvokeAsync("JoinCartGroup", CartId, CartToken);
+
+        // Admin rotates the cart token while the old device connection stays open.
+        var rotateResp = await _client.PostAsync($"/api/v1/carts/{CartId}/rotate-token", null);
+        Assert.Equal(HttpStatusCode.OK, rotateResp.StatusCode);
+
+        // Starting a new session must NOT broadcast SessionUpdated to the evicted device connection.
+        await StartAsync(new StartSessionRequest(CartId));
+        using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(350));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => updates.Reader.ReadAsync(cts.Token).AsTask());
+
+        // Sending any cart command on the revoked connection must fail with INVALID_CART_TOKEN.
+        var hubEx = await Assert.ThrowsAsync<HubException>(() =>
+            hub.InvokeAsync<CartTelemetryResponse>("UpdateCartTelemetry", new UpdateCartTelemetryRequest(85, "1.0.0")));
+        Assert.Contains("INVALID_CART_TOKEN", hubEx.Message);
+    }
+
+    [Fact]
+    public async Task SessionVersionIsMicrosecondAlignedAndStrictlyMonotonicUnderFrozenClock()
+    {
+        // Frozen clock with non-microsecond ticks (Ticks % 10 == 7).
+        var frozen = new DateTimeOffset(new DateTime(2026, 6, 15, 10, 0, 0, DateTimeKind.Utc).AddTicks(7));
+        await using var frozenFactory = new CatalogApiFactory { TimeProviderOverride = new FrozenClock(frozen) };
+        using var client = frozenFactory.CreateClient();
+        var adminId = Guid.NewGuid();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer",
+            frozenFactory.CreateToken(UserRoles.Admin, subject: adminId.ToString()));
+
+        await frozenFactory.InDatabaseAsync(async db =>
+        {
+            await db.Database.EnsureCreatedAsync();
+            db.Carts.Add(new Cart { Id = "FROZEN-CART", TokenHash = TokenHasher.HashToken(CartToken), BatteryPct = 90 });
+            db.Users.Add(new User { Id = adminId, Name = "Admin", UserName = "admin-frozen" });
+            var category = new Category { Id = Guid.NewGuid(), NameAr = "تصنيف", NameEn = "Category" };
+            var product = new Product { Id = Guid.NewGuid(), CategoryId = category.Id, NameAr = "منتج", NameEn = "Product" };
+            db.Categories.Add(category);
+            db.Products.Add(product);
+            db.ProductVariants.Add(new ProductVariant
+            {
+                Id = Guid.NewGuid(), ProductId = product.Id, Barcode = "ITEM-1", PriceMinor = 100, WeightG = 50
+            });
+            await db.SaveChangesAsync();
+        });
+
+        var startResp = await client.PostAsJsonAsync("/api/v1/sessions", new StartSessionRequest("FROZEN-CART"));
+        Assert.Equal(HttpStatusCode.Created, startResp.StatusCode);
+        var s0 = (await startResp.Content.ReadFromJsonAsync<CartSummaryResponse>())!;
+        Assert.Equal(0, s0.UpdatedAt.Ticks % 10);
+
+        var scanTime = frozen.UtcDateTime;
+        var m1Resp = await client.PostAsJsonAsync($"/api/v1/sessions/{s0.SessionId}/movements",
+            new CartMovementRequest(Guid.NewGuid(), Guid.NewGuid(), 1, Guid.NewGuid(), scanTime, scanTime,
+                [new(CartItemAction.Scan, "ITEM-1", CartItemSource.Scanner)]));
+        Assert.Equal(HttpStatusCode.OK, m1Resp.StatusCode);
+        var s1 = (await m1Resp.Content.ReadFromJsonAsync<CartMovementResult>())!.Session;
+        Assert.Equal(0, s1.UpdatedAt.Ticks % 10);
+        Assert.True(long.Parse(s1.Version) > long.Parse(s0.Version));
+
+        var m2Resp = await client.PostAsJsonAsync($"/api/v1/sessions/{s0.SessionId}/movements",
+            new CartMovementRequest(Guid.NewGuid(), Guid.NewGuid(), 2, Guid.NewGuid(), scanTime, scanTime,
+                [new(CartItemAction.Scan, "ITEM-1", CartItemSource.Scanner)]));
+        Assert.Equal(HttpStatusCode.OK, m2Resp.StatusCode);
+        var s2 = (await m2Resp.Content.ReadFromJsonAsync<CartMovementResult>())!.Session;
+        Assert.Equal(0, s2.UpdatedAt.Ticks % 10);
+        Assert.True(long.Parse(s2.Version) > long.Parse(s1.Version));
+
+        var closeResp = await client.PostAsJsonAsync($"/api/v1/sessions/{s0.SessionId}/close", new CloseSessionRequest());
+        Assert.Equal(HttpStatusCode.OK, closeResp.StatusCode);
+        var s3 = (await closeResp.Content.ReadFromJsonAsync<CartSummaryResponse>())!;
+        Assert.Equal(0, s3.UpdatedAt.Ticks % 10);
+        Assert.True(long.Parse(s3.Version) > long.Parse(s2.Version));
+    }
+
+    private sealed class FrozenClock(DateTimeOffset utcNow) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => utcNow;
+    }
+
+    [Fact]
+    public async Task CartConnectionRegistryRemainsAtomicUnderConcurrentTrackUntrackAndDrain()
+    {
+        var registry = new CartConnectionRegistry();
+        const int workers = 8;
+        const int iterations = 250;
+
+        var tasks = Enumerable.Range(0, workers).Select(worker => Task.Run(() =>
+        {
+            for (var i = 0; i < iterations; i++)
+            {
+                var conn = $"conn-{worker}-{i}";
+                registry.Track("CART-X", conn);
+                if (i % 3 == 0) registry.Track("CART-Y", conn);
+                if (i % 5 == 0) registry.Untrack(conn);
+                if (i % 7 == 0) _ = registry.DrainCart("CART-X");
+            }
+        }));
+        await Task.WhenAll(tasks);
+
+        // Final track + drain must always observe the newly tracked connection cleanly with zero orphaned state.
+        registry.Track("CART-X", "final-conn");
+        var drained = registry.DrainCart("CART-X");
+        Assert.Contains("final-conn", drained);
+        Assert.Empty(registry.DrainCart("CART-X"));
+    }
+
+    [Fact]
+    public async Task GetTokenHashNoTrackingBypassesTrackedIdentityMapAndLeaveSessionsGroupEvictsRevokedCart()
+    {
+        // Part 1: Verify GetTokenHashNoTrackingAsync reads updated DB TokenHash even when GetByIdAsync cached the old tracked Cart.
+        using (var scope = _factory.Services.CreateScope())
+        {
+            var repo = scope.ServiceProvider.GetRequiredService<ICartRepository>();
+            var tracked = (await repo.GetByIdAsync(CartId))!;
+            var oldHash = tracked.TokenHash;
+
+            var rotateResp = await _client.PostAsync($"/api/v1/carts/{CartId}/rotate-token", null);
+            Assert.Equal(HttpStatusCode.OK, rotateResp.StatusCode);
+
+            var freshHash = await repo.GetTokenHashNoTrackingAsync(CartId);
+            Assert.NotNull(freshHash);
+            Assert.NotEqual(oldHash, freshHash);
+        }
+
+        // Part 2: Staff+Cart connection joins both groups, token rotates while in SessionAdmins, then LeaveSessionsGroup evicts it.
+        var latestRotate = await _client.PostAsync($"/api/v1/carts/{CartId}/rotate-token", null);
+        Assert.Equal(HttpStatusCode.OK, latestRotate.StatusCode);
+        var rotated = (await latestRotate.Content.ReadFromJsonAsync<CartTokenRotationResponse>())!;
+
+        await using var staffCartHub = CreateHub(role: "Admin");
+        var updates = ListenForSessionUpdates(staffCartHub);
+        await staffCartHub.StartAsync();
+        await staffCartHub.InvokeAsync("JoinCartGroup", CartId, rotated.HardwareToken);
+        await staffCartHub.InvokeAsync("JoinSessionsGroup");
+
+        // Rotate again while connection is in SessionAdmins, then leave SessionAdmins -> must evict instead of re-adding SessionCartGroup!
+        var secondRotate = await _client.PostAsync($"/api/v1/carts/{CartId}/rotate-token", null);
+        Assert.Equal(HttpStatusCode.OK, secondRotate.StatusCode);
+        await staffCartHub.InvokeAsync("LeaveSessionsGroup");
+
+        await StartAsync(new StartSessionRequest(CartId));
+        using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(350));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => updates.Reader.ReadAsync(cts.Token).AsTask());
     }
 
     private async Task<CartSummaryResponse> StartAsync(StartSessionRequest request)

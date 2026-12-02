@@ -115,6 +115,7 @@ public sealed class CartMovementProcessor(IOptions<CartMovementOptions> options,
         // Rescue a single low-confidence Enter candidate using the unexplained residual weight.
         // Low-confidence Exits intentionally remain unidentified so CartExitQueue resolves unique weight matches
         // or asks the shopper when multiple items share a weight (equal weights never establish identity).
+        var initialPhysicalRange = CartWeightPolicy.Sum(changes.Select(PhysicalRange));
         var initialResidual = actual - changes.Sum(PhysicalWeight);
         if (baselineValid && unknownEntries.Count == 1 && exits.Count == 0
             && unknownEntries[0] is
@@ -123,21 +124,25 @@ public sealed class CartMovementProcessor(IOptions<CartMovementOptions> options,
             } weak)
         {
             var existing = waiting.FirstOrDefault(unit => unit.Barcode == weak.DetectedBarcode);
-            var candidateRange = existing is not null ? UnitRange(existing)
-                : CartWeightRange.For(weak.ExpectedWeightG, weak.WeightTolerancePercent);
-            var expectedRange = CartWeightPolicy.Sum(changes.Select(PhysicalRange)) + candidateRange;
-            if (initialResidual != 0 && expectedRange.Contains(actual)
-                && StageEntry(session.Id, weak, catalog, waiting, changes, additions, now))
+            if (existing is null || existing.ExpectedWeightG > 0)
             {
-                unknownEntries.Remove(weak);
-                weak.ReasonCode = "WEIGHT_SUPPORTED";
+                var candidateRange = existing is not null ? UnitRange(existing)
+                    : CartWeightRange.For(weak.ExpectedWeightG, weak.WeightTolerancePercent);
+                var expectedRange = initialPhysicalRange + candidateRange;
+                if (initialResidual > 0 && !initialPhysicalRange.Contains(actual) && expectedRange.Contains(actual)
+                    && StageEntry(session.Id, weak, catalog, waiting, changes, additions, now))
+                {
+                    unknownEntries.Remove(weak);
+                    weak.ReasonCode = "WEIGHT_SUPPORTED";
+                }
             }
         }
 
         var remainder = actual - changes.Sum(PhysicalWeight);
         var physicalRange = CartWeightPolicy.Sum(changes.Select(PhysicalRange));
         var remainderRange = new CartWeightRange(actual, actual) - physicalRange;
-        var physicalUncertainty = (int)Math.Max(Math.Abs(remainderRange.Min - remainder), Math.Abs(remainderRange.Max - remainder));
+        var physicalUncertainty = (int)Math.Min(1_000_000L,
+            Math.Max(Math.Abs(remainderRange.Min - remainder), Math.Abs(remainderRange.Max - remainder)));
         Apply(changes, additions, invoice, movement, UtcNow());
         if (itemProblem is not null) return Review(session, movement, itemProblem, additions);
         if (!movement.HasBasketChange)
@@ -174,12 +179,39 @@ public sealed class CartMovementProcessor(IOptions<CartMovementOptions> options,
             QueueExit(session, movement, -remainder, physicalUncertainty);
         else if (unknownEntries.Count > 0)
         {
-            var pending = (long)session.PendingWeightG + remainder;
-            if (remainder <= 0 || pending > 1_000_000)
+            var maxAdded = remainder + physicalUncertainty;
+            var minAdded = Math.Max(0L, remainder - physicalUncertainty);
+            if (maxAdded <= 0 || (long)session.PendingWeightG + minAdded > 1_000_000)
                 return Review(session, movement, "MOVEMENT_WEIGHT_MISMATCH", additions);
-            session.PendingWeightG = (int)pending;
-            session.PendingWeightUncertaintyG = Math.Min(1_000_000,
-                session.PendingWeightUncertaintyG + physicalUncertainty);
+            if (remainder <= 0)
+            {
+                // A heavy known Enter below nominal (within tolerance) can offset a lighter simultaneous unknown Enter
+                // so remainder <= 0 while [0, remainder + physicalUncertainty] still contains valid positive unknown mass.
+                var deltaMin = Math.Max(0L, (long)session.PendingWeightG - session.PendingWeightUncertaintyG);
+                var deltaMax = (long)session.PendingWeightG + session.PendingWeightUncertaintyG;
+                var nextLow = deltaMin;
+                var nextHigh = Math.Min(1_000_000L, deltaMax + maxAdded);
+                if (nextLow == 0 && nextHigh == 1)
+                {
+                    session.PendingWeightG = 1;
+                    session.PendingWeightUncertaintyG = 1;
+                }
+                else
+                {
+                    var nextPending = (int)((nextLow + nextHigh) / 2);
+                    session.PendingWeightG = nextPending;
+                    session.PendingWeightUncertaintyG = (int)Math.Min(1_000_000L, nextHigh - nextPending);
+                }
+            }
+            else
+            {
+                var pending = (long)session.PendingWeightG + remainder;
+                if (pending > 1_000_000)
+                    return Review(session, movement, "MOVEMENT_WEIGHT_MISMATCH", additions);
+                session.PendingWeightG = (int)pending;
+                session.PendingWeightUncertaintyG = (int)Math.Min(1_000_000L,
+                    (long)session.PendingWeightUncertaintyG + physicalUncertainty);
+            }
             session.BasketState = BasketState.Pending;
             movement.ReasonCode = unknownEntries[0].ReasonCode;
             movement.Status = CartMovementStatus.NeedsConfirmation;
@@ -199,14 +231,30 @@ public sealed class CartMovementProcessor(IOptions<CartMovementOptions> options,
 
     private static void QueueExit(Session session, CartMovement movement, long weight, int uncertainty)
     {
-        if (weight <= 0 || weight > 1_000_000)
+        var maxExit = weight + uncertainty;
+        if (maxExit <= 0 || weight - uncertainty > 1_000_000)
         {
             Review(session, movement, "EXIT_WEIGHT_MISMATCH", []);
             return;
         }
+        int recordedWeight;
+        int recordedUncertainty;
+        if (weight <= 0)
+        {
+            // An entering item's positive tolerance can offset a smaller simultaneous exit so -remainder <= 0
+            // while [0, weight + uncertainty] still contains valid positive exit mass.
+            var high = Math.Min(1_000_000L, maxExit);
+            recordedWeight = high == 1 ? 1 : (int)(high / 2);
+            recordedUncertainty = high == 1 ? 1 : (int)(high - recordedWeight);
+        }
+        else
+        {
+            recordedWeight = (int)Math.Min(1_000_000L, weight);
+            recordedUncertainty = uncertainty;
+        }
         // الوزن خرج بالفعل؛ هوية القطع والخصم يتحسمان من رأس الطابور فقط.
-        movement.UnconfirmedExitWeightG = (int)weight;
-        movement.ExitWeightUncertaintyG = uncertainty;
+        movement.UnconfirmedExitWeightG = recordedWeight;
+        movement.ExitWeightUncertaintyG = recordedUncertainty;
         movement.ExitPendingWeightG = session.PendingWeightG;
         movement.ExitPendingUncertaintyG = session.PendingWeightUncertaintyG;
         movement.Status = CartMovementStatus.NeedsConfirmation;

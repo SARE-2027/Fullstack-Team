@@ -22,18 +22,27 @@ public static class CartExitQueue
         var identified = IdentifiedExits(report);
         var remaining = selected.ToList();
         long identifiedPendingMinimum = 0;
+        var hasPending = report.ExitPendingWeightG > 0 || report.ExitPendingUncertaintyG > 0;
+        var knownRange = new CartWeightRange(0, 0);
         foreach (var observation in identified.OrderByDescending(item => item.TargetSessionItemId.HasValue))
         {
             var unit = remaining.FirstOrDefault(item => item.Barcode == observation.DetectedBarcode
                 && (!observation.TargetSessionItemId.HasValue || item.Id == observation.TargetSessionItemId));
-            if (unit is not null) remaining.Remove(unit);
-            else if (report.ExitPendingWeightG == 0) return false;
-            else identifiedPendingMinimum += CartWeightRange.For(observation.ExpectedWeightG, observation.WeightTolerancePercent).Min;
+            if (unit is not null)
+            {
+                remaining.Remove(unit);
+                knownRange += CartMovementProcessor.UnitRange(unit);
+            }
+            else if (observation.TargetSessionItemId.HasValue || !hasPending) return false;
+            else
+            {
+                var observationRange = CartWeightRange.For(observation.ExpectedWeightG, observation.WeightTolerancePercent);
+                identifiedPendingMinimum += observationRange.Min;
+                knownRange += observationRange;
+            }
         }
 
         // لو كل الخروج معروف ووزنه مفسَّر، لا نعرض أصنافًا أخرى لمجرد تساوي وزنها.
-        var knownRange = CartWeightPolicy.Sum(identified.Select(item =>
-            CartWeightRange.For(item.ExpectedWeightG, item.WeightTolerancePercent)));
         if (identified.Count > 0 && identified.Count == OpenExitObservations(report).Count
             && knownRange.Expand(report.ExitWeightUncertaintyG).Contains(report.UnconfirmedExitWeightG!.Value)
             && remaining.Count > 0)
@@ -43,7 +52,7 @@ public static class CartExitQueue
         var invoiceRange = CartWeightPolicy.Sum(selected.Select(CartMovementProcessor.UnitRange));
         var remainingExitMaximum = (long)report.UnconfirmedExitWeightG!.Value + report.ExitWeightUncertaintyG - invoiceRange.Min;
         return identifiedPendingMinimum <= Math.Min(remainingExitMaximum,
-            report.ExitPendingWeightG > 0 ? (long)report.ExitPendingWeightG + report.ExitPendingUncertaintyG : 0);
+            hasPending ? (long)report.ExitPendingWeightG + report.ExitPendingUncertaintyG : 0);
     }
 
     public static bool IsKnownInvoiceExit(IReadOnlyList<SessionItem> selected, CartMovement report)
@@ -71,6 +80,34 @@ public static class CartExitQueue
             - selected.Sum(item => (long)item.ExpectedWeightG!.Value), 0, report.ExitPendingWeightG);
     }
 
+    public static long RawPendingConsumed(IReadOnlyList<SessionItem> selected, CartMovement report)
+    {
+        if (IsKnownInvoiceExit(selected, report)) return 0;
+        return Math.Max(0L, report.UnconfirmedExitWeightG!.Value
+            - selected.Sum(item => (long)item.ExpectedWeightG!.Value));
+    }
+
+    public static (int PendingWeightG, int PendingUncertaintyG) PropagatePendingToLater(
+        int laterPendingWeightG, int laterPendingUncertaintyG, long rawPendingConsumed, int settlementUncertainty)
+    {
+        // Removing items can never increase maximum remaining Pending headroom (nextMax <= currentMax).
+        var currentMax = (long)laterPendingWeightG + laterPendingUncertaintyG;
+        var minConsumed = Math.Max(0L, rawPendingConsumed - settlementUncertainty);
+        var nextMax = Math.Max(0L, currentMax - minConsumed);
+        var nextPending = (int)Math.Max(0L, laterPendingWeightG - rawPendingConsumed);
+        var nextUncertainty = (int)Math.Clamp(nextMax - nextPending, 0L, 1_000_000L);
+        return (nextPending, nextUncertainty);
+    }
+
+    public static int SettlementUncertainty(IReadOnlyList<SessionItem> selected, CartMovement report)
+    {
+        if (IsKnownInvoiceExit(selected, report)) return 0;
+        var invoiceWeight = selected.Sum(item => (long)item.ExpectedWeightG!.Value);
+        var range = CartWeightPolicy.Sum(selected.Select(CartMovementProcessor.UnitRange));
+        var packageUncertainty = Math.Max(Math.Abs(range.Min - invoiceWeight), Math.Abs(range.Max - invoiceWeight));
+        return (int)Math.Min(1_000_000L, (long)report.ExitWeightUncertaintyG + packageUncertainty);
+    }
+
     private static List<CartMovementItem> OpenExitObservations(CartMovement report) => report.Items
         .Where(item => item.Action == CartItemAction.Exit && item.Effect == CartItemEffect.None).ToList();
 
@@ -82,25 +119,48 @@ public static class CartExitQueue
         IReadOnlyList<SessionItem> selected, IEnumerable<CartMovement> queue,
         bool checkPendingDepletion = true)
     {
-        var pendingPart = checkPendingDepletion ? PendingPart(selected, report) : 0;
+        var rawPendingConsumed = checkPendingDepletion ? RawPendingConsumed(selected, report) : 0L;
+        var propagatedUncertainty = checkPendingDepletion ? SettlementUncertainty(selected, report) : 0;
         var remaining = invoice.Where(item => item.RemovedAt == null && item.BasketPresence == BasketPresence.Inside
             && !selected.Any(unit => unit.Id == item.Id)).ToList();
         var requiredCounts = new Dictionary<string, int>(StringComparer.Ordinal);
         foreach (var later in queue.Where(item => IsOpen(item) && item.Sequence > report.Sequence).OrderBy(item => item.Sequence))
         {
-            var laterPending = Math.Max(0, later.ExitPendingWeightG - pendingPart);
-            foreach (var observation in IdentifiedExits(later))
+            var (laterPending, laterPendingUncertainty) = PropagatePendingToLater(
+                later.ExitPendingWeightG, later.ExitPendingUncertaintyG, rawPendingConsumed, propagatedUncertainty);
+            var laterHasPending = laterPending > 0 || laterPendingUncertainty > 0;
+            var laterPendingMax = (laterHasPending ? (long)laterPending + laterPendingUncertainty : 0L)
+                + later.ExitWeightUncertaintyG;
+            var laterMatchedIds = new HashSet<Guid>();
+            long unmatchedIdentifiedMin = 0;
+
+            foreach (var observation in IdentifiedExits(later).OrderByDescending(item => item.TargetSessionItemId.HasValue))
             {
                 var barcode = observation.DetectedBarcode!;
                 var available = remaining.Where(item => item.Barcode == barcode && item.PlacementSequence <= later.Sequence).ToList();
                 var unit = CartMovementProcessor.ChooseExit(observation, later, available, preferRemovalIntent: false);
+
+                // Match distinct remaining units across observations in `later` so multi-observation later exits
+                // cannot double-spend the same `laterPending` balance.
+                var unmatchedPool = available.Where(item => !laterMatchedIds.Contains(item.Id)).ToList();
+                var matchedForLater = CartMovementProcessor.ChooseExit(observation, later, unmatchedPool, preferRemovalIntent: false);
+                if (matchedForLater is not null)
+                    laterMatchedIds.Add(matchedForLater.Id);
+                else
+                {
+                    if (observation.TargetSessionItemId.HasValue || !laterHasPending) return false;
+                    unmatchedIdentifiedMin += CartWeightRange.For(observation.ExpectedWeightG, observation.WeightTolerancePercent).Min;
+                }
+
                 // نحتفظ أيضًا بالصنف اللاحق الذي لا يغطيه المعلق المتبقي، حتى لو لم يصبح رصيده صفرًا.
-                if (!RequiresInvoiceUnit(observation, later, unit, laterPending)) continue;
+                if (!RequiresInvoiceUnit(observation, later, unit, laterPending, laterPendingUncertainty)) continue;
                 requiredCounts[barcode] = requiredCounts.GetValueOrDefault(barcode) + 1;
                 if (available.Count < requiredCounts[barcode]
                     || observation.TargetSessionItemId.HasValue && available.All(item => item.Id != observation.TargetSessionItemId))
                     return false;
             }
+
+            if (unmatchedIdentifiedMin > laterPendingMax) return false;
         }
         return true;
     }
@@ -114,7 +174,18 @@ public static class CartExitQueue
         var identified = IdentifiedExits(report);
         var weight = report.UnconfirmedExitWeightG!.Value;
         var pending = report.ExitPendingWeightG;
+        var pendingUncertainty = report.ExitPendingUncertaintyG;
+        var hasPending = pending > 0 || pendingUncertainty > 0;
+        var queueList = queue.ToList();
+        var distinguishedIds = queueList.Where(item => IsOpen(item) && item.Sequence >= report.Sequence)
+            .Append(report)
+            .SelectMany(item => item.Items)
+            .Where(item => item.TargetSessionItemId.HasValue)
+            .Select(item => item.TargetSessionItemId!.Value)
+            .ToHashSet();
+
         var required = new List<Guid>();
+        var strictRequired = new List<Guid>();
 
         // Reserve invoice units greedily in purchase order without running non-monotonic Pending depletion
         // on partial selections (full Pending depletion lookahead runs once the complete selection is formed).
@@ -123,48 +194,75 @@ public static class CartExitQueue
             var candidates = eligible.Where(item => item.Barcode == observation.DetectedBarcode && !required.Contains(item.Id))
                 .Where(item => SelectionLeavesLaterEvidence(all, report,
                     eligible.Where(unit => required.Contains(unit.Id)).Append(item).ToList(),
-                    queue, checkPendingDepletion: false)).ToList();
+                    queueList, checkPendingDepletion: false)).ToList();
+            // For untargeted observations, avoid locking a piece explicitly targeted by a later queued exit
+            // whenever an untargeted sibling exists.
+            var pool = !observation.TargetSessionItemId.HasValue
+                && candidates.Any(item => !distinguishedIds.Contains(item.Id))
+                ? candidates.Where(item => !distinguishedIds.Contains(item.Id)).ToList()
+                : candidates;
             // أزرار الإزالة التي ضغطت لاحقًا لا تغير ترتيب أسعار خروج مسجل بالفعل.
-            var unit = CartMovementProcessor.ChooseExit(observation, report, candidates, preferRemovalIntent: false);
-            if (!RequiresInvoiceUnit(observation, report, unit, pending)) continue;
+            var unit = CartMovementProcessor.ChooseExit(observation, report, pool, preferRemovalIntent: false);
+            if (!RequiresInvoiceUnit(observation, report, unit, pending, pendingUncertainty)) continue;
             if (unit is null) return ([], true, false);
             required.Add(unit.Id);
+            if (observation.TargetSessionItemId.HasValue || candidates.Count == 1)
+                strictRequired.Add(unit.Id);
         }
-        var known = eligible.Where(item => required.Contains(item.Id)).ToList();
-        if (IsKnownInvoiceExit(known, report))
-            return (SelectionLeavesLaterEvidence(all, report, known, queue)
-                ? [new(required, known.Sum(item => item.ExpectedWeightG!.Value), 0)] : [], true, false);
+        var hasDistinctWeightSibling = required.Any(id => !strictRequired.Contains(id)
+            && eligible.FirstOrDefault(item => item.Id == id) is { } locked
+            && eligible.Any(other => other.Id != locked.Id
+                && other.Barcode == locked.Barcode
+                && (other.ExpectedWeightG != locked.ExpectedWeightG
+                    || other.WeightTolerancePercent != locked.WeightTolerancePercent)));
 
+        var known = eligible.Where(item => required.Contains(item.Id)).ToList();
+        if (!hasDistinctWeightSibling && IsKnownInvoiceExit(known, report) && SelectionLeavesLaterEvidence(all, report, known, queueList))
+            return ([new(required, (int)Math.Min(int.MaxValue, known.Sum(item => (long)item.ExpectedWeightG!.Value)), 0)], true, false);
+
+        bool Allowed(IReadOnlyList<Guid> ids)
+        {
+            var selected = eligible.Where(item => ids.Contains(item.Id)).ToList();
+            return SelectionMatchesIdentification(selected, report) && SelectionLeavesLaterEvidence(all, report, selected, queueList);
+        }
+
+        var initialRequired = hasDistinctWeightSibling ? strictRequired : required;
         var matches = CartExitChoiceBuilder.Find(eligible, weight, pending,
-            report.ExitWeightUncertaintyG, report.ExitPendingUncertaintyG, required,
-            ids =>
-            {
-                var selected = eligible.Where(item => ids.Contains(item.Id)).ToList();
-                return SelectionMatchesIdentification(selected, report) && SelectionLeavesLaterEvidence(all, report, selected, queue);
-            });
+            report.ExitWeightUncertaintyG, pendingUncertainty, initialRequired, Allowed, distinguishedIds);
+        // If greedy oldest-unit locking yielded no valid choice or locked a piece explicitly targeted later,
+        // retry with only unambiguous required IDs.
+        if (!hasDistinctWeightSibling && strictRequired.Count < required.Count
+            && (matches.Choices.Count == 0 || required.Any(id => !strictRequired.Contains(id) && distinguishedIds.Contains(id))))
+            matches = CartExitChoiceBuilder.Find(eligible, weight, pending,
+                report.ExitWeightUncertaintyG, pendingUncertainty, strictRequired, Allowed, distinguishedIds);
+
         var choices = matches.Choices.Select(choice => choice with
         {
             PendingWeightG = PendingPart(eligible.Where(item => choice.SessionItemIds.Contains(item.Id)).ToList(), report)
         }).ToList();
-        // Unbilled recognized observations only settle as Pending-only when their weight actually explains the exit drop.
+        // Unbilled recognized observations only settle as Pending-only when their weight actually explains the exit drop
+        // AND leaving Pending consumed does not contradict later queued exits.
         var identifiedRange = CartWeightPolicy.Sum(identified.Select(observation =>
             CartWeightRange.For(observation.ExpectedWeightG, observation.WeightTolerancePercent)));
         var knownUnbilled = identified.Count > 0 && identified.Count == observations.Count
             && identified.All(observation => !eligible.Any(item => item.Barcode == observation.DetectedBarcode))
-            && identifiedRange.Expand(report.ExitWeightUncertaintyG).Contains(weight);
-        var pendingOnly = pending > 0 && weight <= (long)pending + report.ExitPendingUncertaintyG + report.ExitWeightUncertaintyG
+            && identifiedRange.Expand(report.ExitWeightUncertaintyG).Contains(weight)
+            && Allowed([]);
+        var pendingOnly = hasPending && weight <= (long)pending + pendingUncertainty + report.ExitWeightUncertaintyG
             && (knownUnbilled || matches.Complete && choices.Count > 0 && choices.All(choice => choice.SessionItemIds.Count == 0));
         return (choices, matches.Complete, pendingOnly);
     }
 
-    private static bool RequiresInvoiceUnit(CartMovementItem observation, CartMovement report, SessionItem? unit, int pending)
+    private static bool RequiresInvoiceUnit(CartMovementItem observation, CartMovement report, SessionItem? unit,
+        int pending, int pendingUncertainty)
     {
-        if (pending == 0) return true;
-        var range = unit is not null ? CartMovementProcessor.UnitRange(unit)
-            : CartWeightRange.For(observation.ExpectedWeightG, observation.WeightTolerancePercent);
-        var pendingMaximum = (long)pending + report.ExitPendingUncertaintyG + report.ExitWeightUncertaintyG;
-        return range.Min > pendingMaximum || IdentifiedExits(report).Count == 1 && OpenExitObservations(report).Count == 1
-            && report.UnconfirmedExitWeightG!.Value > pendingMaximum
-            && range.Expand(report.ExitWeightUncertaintyG).Contains(report.UnconfirmedExitWeightG.Value);
+        if (observation.TargetSessionItemId.HasValue || (pending == 0 && pendingUncertainty == 0)) return true;
+        var observationRange = CartWeightRange.For(observation.ExpectedWeightG, observation.WeightTolerancePercent);
+        var unitRange = unit is not null ? CartMovementProcessor.UnitRange(unit) : observationRange;
+        var pendingMaximum = (long)pending + pendingUncertainty + report.ExitWeightUncertaintyG;
+        return observationRange.Min > pendingMaximum
+            || IdentifiedExits(report).Count == 1 && OpenExitObservations(report).Count == 1
+                && report.UnconfirmedExitWeightG!.Value > pendingMaximum
+                && unitRange.Expand(report.ExitWeightUncertaintyG).Contains(report.UnconfirmedExitWeightG.Value);
     }
 }

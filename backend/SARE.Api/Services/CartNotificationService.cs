@@ -11,6 +11,7 @@ namespace SARE.Api.Services;
 public class CartNotificationService(
     IHubContext<CartHub> hubContext,
     ILogger<CartNotificationService> logger,
+    CartConnectionRegistry? connectionRegistry = null,
     TimeProvider? timeProvider = null) : ICartNotificationService, IPaymentNotificationService
 {
     private DateTime UtcNow() => (timeProvider ?? TimeProvider.System).GetUtcNow().UtcDateTime;
@@ -44,6 +45,23 @@ public class CartNotificationService(
 
     public Task NotifyCheckoutSuccessAsync(string cartId, Guid sessionId, int totalPaidMinor, string receiptHash) =>
         SendAsync($"cart_{cartId}", "CheckoutSuccess", new { cartId, sessionId, totalPaidMinor, receiptHash, timestamp = UtcNow() });
+
+    public async Task RevokeCartConnectionsAsync(string cartId, CancellationToken ct = default)
+    {
+        if (connectionRegistry is null) return;
+        foreach (var connectionId in connectionRegistry.DrainCart(cartId))
+        {
+            try
+            {
+                await hubContext.Groups.RemoveFromGroupAsync(connectionId, $"cart_{cartId}", ct);
+                await hubContext.Groups.RemoveFromGroupAsync(connectionId, CartHub.SessionCartGroup(cartId), ct);
+            }
+            catch (Exception ex)
+            {
+                logger.LogWarning(ex, "Failed to evict revoked SignalR connection {ConnectionId} for cart {CartId}.", connectionId, cartId);
+            }
+        }
+    }
 
     public Task NotifyCashierPaymentUpdatedAsync(CashierQueueItemResponse item, CancellationToken ct = default) =>
         SendAsync(CartHub.CashierQueueGroup, "CashierPaymentUpdated", item, ct);

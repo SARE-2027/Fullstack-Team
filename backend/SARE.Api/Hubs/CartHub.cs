@@ -22,7 +22,8 @@ public class CartHub(
     ICartMovementService movementService,
     IPaymentService paymentService,
     ISessionClaimService claimService,
-    CartRegistrationGate registrationGate) : Hub
+    CartRegistrationGate registrationGate,
+    CartConnectionRegistry connectionRegistry) : Hub
 {
     private const string CartConnectionKey = "AuthenticatedCart";
     private const string SessionAdminsJoinedKey = "SessionAdminsJoined";
@@ -71,7 +72,22 @@ public class CartHub(
         await Groups.RemoveFromGroupAsync(Context.ConnectionId, SessionAdminsGroup);
         if (Context.Items.TryGetValue(CartConnectionKey, out var value) && value is CartConnection connection)
         {
-            await Groups.AddToGroupAsync(Context.ConnectionId, SessionCartGroup(connection.CartId));
+            var tokenHash = await carts.GetTokenHashNoTrackingAsync(connection.CartId, Context.ConnectionAborted);
+            if (!string.IsNullOrWhiteSpace(tokenHash) && HashesEqual(connection.VerifiedTokenHash, tokenHash))
+            {
+                connectionRegistry.Track(connection.CartId, Context.ConnectionId);
+                await Groups.AddToGroupAsync(Context.ConnectionId, SessionCartGroup(connection.CartId));
+                // Re-verify fresh from DB after Track + AddToGroupAsync to close concurrent token-rotation TOCTOU.
+                var latestHash = await carts.GetTokenHashNoTrackingAsync(connection.CartId, Context.ConnectionAborted);
+                if (string.IsNullOrWhiteSpace(latestHash) || !HashesEqual(connection.VerifiedTokenHash, latestHash))
+                {
+                    await EvictCurrentCartConnectionAsync(connection.CartId);
+                }
+            }
+            else
+            {
+                await EvictCurrentCartConnectionAsync(connection.CartId);
+            }
         }
     }
 
@@ -93,9 +109,9 @@ public class CartHub(
             throw new HubException("INVALID_CART_ID: CartId is required and must not exceed 32 characters.");
 
         // Uniform error for missing cart or invalid/missing token to prevent cart ID enumeration.
-        var cart = await carts.GetByIdAsync(cartId, Context.ConnectionAborted);
-        if (cart is null || string.IsNullOrWhiteSpace(cart.TokenHash) || string.IsNullOrWhiteSpace(hardwareToken)
-            || !TokenHasher.VerifyToken(hardwareToken, cart.TokenHash))
+        var tokenHash = await carts.GetTokenHashNoTrackingAsync(cartId, Context.ConnectionAborted);
+        if (string.IsNullOrWhiteSpace(tokenHash) || string.IsNullOrWhiteSpace(hardwareToken)
+            || !TokenHasher.VerifyToken(hardwareToken, tokenHash))
         {
             throw new HubException("INVALID_CART_TOKEN: Cart credentials are not valid.");
         }
@@ -111,7 +127,17 @@ public class CartHub(
         }
 
         // Context.Items survives hub method calls; store verified TokenHash instead of raw token.
-        Context.Items[CartConnectionKey] = new CartConnection(cartId, cart.TokenHash);
+        Context.Items[CartConnectionKey] = new CartConnection(cartId, tokenHash);
+        connectionRegistry.Track(cartId, Context.ConnectionId);
+
+        // Close check-then-join TOCTOU with an AsNoTracking DB read (bypassing EF Identity Map caching).
+        var latestTokenHash = await carts.GetTokenHashNoTrackingAsync(cartId, Context.ConnectionAborted);
+        if (string.IsNullOrWhiteSpace(latestTokenHash) || !HashesEqual(tokenHash, latestTokenHash))
+        {
+            await EvictCurrentCartConnectionAsync(cartId);
+            throw new HubException("INVALID_CART_TOKEN: Cart credentials are no longer valid.");
+        }
+
         // Subscribe first, then read, so a change during synchronization is also delivered.
         return await sessions.GetActiveSummaryByCartIdAsync(cartId, Context.ConnectionAborted);
     });
@@ -121,11 +147,18 @@ public class CartHub(
         if (string.IsNullOrWhiteSpace(cartId)) return;
         await Groups.RemoveFromGroupAsync(Context.ConnectionId, $"cart_{cartId}");
         await Groups.RemoveFromGroupAsync(Context.ConnectionId, SessionCartGroup(cartId));
+        connectionRegistry.Untrack(cartId, Context.ConnectionId);
         if (Context.Items.TryGetValue(CartConnectionKey, out var value)
             && value is CartConnection connection && connection.CartId == cartId)
         {
             Context.Items.Remove(CartConnectionKey);
         }
+    }
+
+    public override Task OnDisconnectedAsync(Exception? exception)
+    {
+        connectionRegistry.Untrack(Context.ConnectionId);
+        return base.OnDisconnectedAsync(exception);
     }
 
     public Task<CartSummaryResponse> StartSession(CartStartSessionRequest request) => ExecuteAsync(async () =>
@@ -253,13 +286,21 @@ public class CartHub(
         if (!Context.Items.TryGetValue(CartConnectionKey, out var value) || value is not CartConnection connection)
             throw new HubException("CART_NOT_JOINED: Call JoinCartGroup before sending cart commands.");
 
-        var cart = await carts.GetByIdAsync(connection.CartId, Context.ConnectionAborted);
-        if (cart is null || string.IsNullOrWhiteSpace(cart.TokenHash)
-            || !HashesEqual(connection.VerifiedTokenHash, cart.TokenHash))
+        var tokenHash = await carts.GetTokenHashNoTrackingAsync(connection.CartId, Context.ConnectionAborted);
+        if (string.IsNullOrWhiteSpace(tokenHash) || !HashesEqual(connection.VerifiedTokenHash, tokenHash))
         {
+            await EvictCurrentCartConnectionAsync(connection.CartId);
             throw new HubException("INVALID_CART_TOKEN: Cart credentials are no longer valid.");
         }
         return connection;
+    }
+
+    private async Task EvictCurrentCartConnectionAsync(string cartId)
+    {
+        Context.Items.Remove(CartConnectionKey);
+        connectionRegistry.Untrack(cartId, Context.ConnectionId);
+        await Groups.RemoveFromGroupAsync(Context.ConnectionId, $"cart_{cartId}");
+        await Groups.RemoveFromGroupAsync(Context.ConnectionId, SessionCartGroup(cartId));
     }
 
     private static bool HashesEqual(string left, string right) =>
@@ -280,7 +321,10 @@ public class CartHub(
         }
         catch (AppException exception)
         {
-            throw new HubException($"{exception.ErrorCode}: {exception.Message}");
+            var details = exception.Errors is { Count: > 0 }
+                ? string.Join("; ", exception.Errors.SelectMany(pair => pair.Value).Distinct())
+                : exception.Message;
+            throw new HubException($"{exception.ErrorCode}: {details}");
         }
         catch (FluentValidation.ValidationException exception)
         {

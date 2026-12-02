@@ -5,6 +5,7 @@ using Microsoft.EntityFrameworkCore;
 using System.Net.Http.Json;
 using SARE.Application.Common.Security;
 using SARE.Application.DTOs.Cart;
+using SARE.Application.Services;
 using SARE.Domain.Cart;
 using SARE.Domain.Catalog;
 using SARE.Domain.Enums;
@@ -1229,6 +1230,657 @@ public sealed class CartPendingFlowTests : IAsyncLifetime
         Assert.Equal(BasketState.NeedsStaff, result.Session.BasketState);
         Assert.Equal("EXIT_CHOICE_WEIGHT_MISMATCH", result.Movement.ReasonCode);
         Assert.False(result.Session.CanCheckout);
+    }
+
+    [Fact]
+    public async Task IntervalObserverZeroCollapseAlsoClosesCurrentPendingMovementSoCheckoutIsNotDeadlocked()
+    {
+        await _factory.InDatabaseAsync(async db =>
+        {
+            var product = await db.Products.SingleAsync();
+            product.WeightTolerancePercent = 5m;
+            (await db.ProductVariants.SingleAsync(item => item.Barcode == "A")).WeightG = 1000;
+            (await db.ProductVariants.SingleAsync(item => item.Barcode == "B")).WeightG = 1000;
+            await db.SaveChangesAsync();
+        });
+
+        // A (1000g +-5%, actual 950g) and B (1000g +-5%, actual 950g) enter cleanly -> scale = 1900g.
+        await ReportAsync([Enter("A")], new(0, 950, true));
+        await ReportAsync([Enter("B")], new(950, 1900, true));
+
+        // Exit A (950g) + phantom Enter(UNKNOWN) -> Processor adds temporary Pending=50+-50 on current movement,
+        // then Interval Observer immediately collapses Pending to 0 (I_scale=[0..0] for B@950g).
+        // Current movement MUST NOT remain zombie NeedsConfirmation blocking checkout/payment.
+        var result = await ReportAsync([Exit("A"), Enter("UNKNOWN-SKU")], new(1900, 950, true));
+        Assert.Equal(BasketState.Verified, result.Session.BasketState);
+        Assert.Equal(0, result.Session.PendingWeightG);
+        Assert.Empty(result.Session.PendingMovements);
+        Assert.Equal("Accepted", result.Movement.Status);
+        Assert.True(result.Session.CanCheckout);
+        var closed = await _cart.InvokeAsync<CartSummaryResponse>("CloseSession", _session);
+        Assert.Equal("closed", closed.Status);
+    }
+
+    [Fact]
+    public async Task KnownInvoiceExitCombinedWithSmallUnseenPendingEmptiesToVerifiedInsteadOfNeedsStaff()
+    {
+        await _factory.InDatabaseAsync(async db =>
+        {
+            (await db.Products.SingleAsync()).WeightTolerancePercent = 3m;
+            await db.SaveChangesAsync();
+        });
+
+        // MILK (1000g +-3%, exact 1000g) + small unknown item (20g) enter -> Pending = 20 +- 0g.
+        await ReportAsync([Enter("MILK")], new(0, 1000, true));
+        var withPending = await ReportAsync([Enter(null)], new(1000, 1020, true));
+        Assert.Equal(20, withPending.Session.PendingWeightG);
+
+        // Shopper removes MILK + unseen 20g together, emptying the scale to 0g (camera only sees Exit MILK).
+        // One-sided lower-bound update lets I_delta=[0..20] intersect I_scale=[0..0] cleanly to Verified!
+        var emptied = await ReportAsync([Exit("MILK")], new(1020, 0, true));
+        Assert.Equal(BasketState.Verified, emptied.Session.BasketState);
+        Assert.Equal(0, emptied.Session.PendingWeightG);
+        Assert.Equal(0, emptied.Session.PendingWeightUncertaintyG);
+        Assert.Empty(emptied.Session.Items);
+        Assert.True(emptied.Session.CanCheckout);
+    }
+
+    [Fact]
+    public async Task SettlingEarlierPendingExitPreservesUncertaintyForLaterQueuedPendingExit()
+    {
+        await _factory.InDatabaseAsync(async db =>
+        {
+            var category = await db.Categories.SingleAsync();
+            var tolProduct = new Product { Id = Guid.NewGuid(), CategoryId = category.Id, NameAr = "تسامح", NameEn = "Tol", WeightTolerancePercent = 5m };
+            db.Products.Add(tolProduct);
+            db.ProductVariants.Add(new ProductVariant
+            {
+                Id = Guid.NewGuid(), ProductId = tolProduct.Id, Barcode = "HEAVY", WeightG = 1000, PriceMinor = 4000
+            });
+            await db.SaveChangesAsync();
+        });
+
+        // C=100g (0% tol), HEAVY=1000g +-5% (actual 950g) + 150g unknown -> Pending = 100 +- 50 (true unknown = 150g).
+        await _factory.InDatabaseAsync(async db =>
+        {
+            (await db.ProductVariants.SingleAsync(item => item.Barcode == "C")).WeightG = 100;
+            await db.SaveChangesAsync();
+        });
+        await ReportAsync([Enter("C")], new(0, 100, true));
+        var entered = await ReportAsync([Enter("HEAVY"), Enter(null)], new(100, 1200, true));
+        Assert.Equal(100, entered.Session.PendingWeightG);
+        Assert.Equal(50, entered.Session.PendingWeightUncertaintyG);
+
+        // Blind exit 100g (M3 stays open: [] vs [C]) followed by blind exit 50g (M4 queued behind M3).
+        var m3 = await ReportAsync([Exit(null)], new(1200, 1100, true));
+        Assert.Equal(m3.Movement.MovementId, m3.Session.CurrentExitMovementId);
+        await ReportAsync([Exit(null)], new(1100, 1050, true));
+
+        // Confirming M3 = [] leaves M4 with nominal Pending=0 but preserved uncertainty +-50g -> M4 settles cleanly!
+        var settled = await _cart.InvokeAsync<CartMovementResult>("ConfirmExitChoice", _session,
+            await ChoiceAsync(m3.Movement.MovementId, []));
+        Assert.Equal(BasketState.Verified, settled.Session.BasketState);
+        Assert.Equal(0, settled.Session.PendingWeightG);
+        Assert.Equal(2, settled.Session.Items.Count);
+        Assert.True(settled.Session.CanCheckout);
+    }
+
+    [Fact]
+    public async Task SelectionLeavesLaterEvidenceIncludesPropagatedSettlementUncertaintyForLaterQueuedExit()
+    {
+        await _factory.InDatabaseAsync(async db =>
+        {
+            var category = await db.Categories.SingleAsync();
+            var tolProduct = new Product { Id = Guid.NewGuid(), CategoryId = category.Id, NameAr = "تسامح", NameEn = "Tol", WeightTolerancePercent = 5m };
+            db.Products.Add(tolProduct);
+            db.ProductVariants.AddRange(
+                new ProductVariant { Id = Guid.NewGuid(), ProductId = tolProduct.Id, Barcode = "H1", WeightG = 1000, PriceMinor = 4000 },
+                new ProductVariant { Id = Guid.NewGuid(), ProductId = tolProduct.Id, Barcode = "U1", WeightG = 500, PriceMinor = 2000 });
+            (await db.ProductVariants.SingleAsync(item => item.Barcode == "C")).WeightG = 525;
+            await db.SaveChangesAsync();
+        });
+
+        // H1 (1000g +-50g, actual 1025g) + C (525g, 0% tol) + unbilled U1 (500g +-25g, actual 500g) -> scale = 2050g.
+        var initial = await ReportAsync([Enter("H1"), Enter("C")], new(0, 1550, true));
+        var h1Id = initial.Session.Items.Single(item => item.Barcode == "H1").Id;
+        await ReportAsync([Enter(null)], new(1550, 2050, true));
+
+        // M3: blind exit 1025g (H1), M4: identified unbilled Exit("U1") 500g.
+        var m3 = await ReportAsync([Exit(null)], new(2050, 1025, true));
+        var m4 = await ReportAsync([Exit("U1")], new(1025, 525, true));
+        // Because settling M3=[H1] propagates +-50g uncertainty to M4 (475+50=525>=500), M3 must stay Pending with [H1], NOT NO_EXIT_MATCH!
+        Assert.Equal(BasketState.Pending, m4.Session.BasketState);
+        Assert.Contains(m4.Session.ExitChoices, choice => choice.SessionItemIds.SequenceEqual([h1Id]));
+
+        var settled = await _cart.InvokeAsync<CartMovementResult>("ConfirmExitChoice", _session,
+            await ChoiceAsync(m3.Movement.MovementId, [h1Id]));
+        Assert.Equal(BasketState.Verified, settled.Session.BasketState);
+        Assert.Equal("C", Assert.Single(settled.Session.Items).Barcode);
+        Assert.True(settled.Session.CanCheckout);
+    }
+
+    [Fact]
+    public async Task GreedyRequiredLockFallsBackWhenDuplicateBarcodeUnitsHaveDifferentWeightSnapshots()
+    {
+        // Enter A (100g), D (100g), and MILK (500g).
+        await _factory.InDatabaseAsync(async db =>
+        {
+            (await db.ProductVariants.SingleAsync(item => item.Barcode == "MILK")).WeightG = 500;
+            await db.SaveChangesAsync();
+        });
+        var first = await ReportAsync([Enter("A"), Enter("D"), Enter("MILK")], new(0, 700, true));
+        var aId = first.Session.Items.Single(item => item.Barcode == "A").Id;
+        var milk500Id = first.Session.Items.Single(item => item.Barcode == "MILK").Id;
+
+        // Catalog updates MILK weight to 600g; shopper adds a second MILK (600g snapshot).
+        await _factory.InDatabaseAsync(async db =>
+        {
+            (await db.ProductVariants.SingleAsync(item => item.Barcode == "MILK")).WeightG = 600;
+            await db.SaveChangesAsync();
+        });
+        var addedMilk = await ReportAsync([Enter("MILK")], new(700, 1300, true));
+        var milk600Id = addedMilk.Session.Items.Single(item => item.Barcode == "MILK" && item.Id != milk500Id).Id;
+        var dId = first.Session.Items.Single(item => item.Barcode == "D").Id;
+
+        // Open blind exit (100g -> A vs D), then queued identified Exit("MILK") dropping 600g.
+        var blind = await ReportAsync([Exit(null)], new(1300, 1200, true));
+        var milkExit = await ReportAsync([Exit("MILK")], new(1200, 600, true));
+
+        // Confirming blind exit [A] must NOT fail NO_EXIT_MATCH; both [milk600] (600g) and [milk500 + D] (500g + 100g)
+        // are physically valid explanations of the 600g drop and are offered cleanly to the shopper.
+        var afterBlind = await _cart.InvokeAsync<CartMovementResult>("ConfirmExitChoice", _session,
+            await ChoiceAsync(blind.Movement.MovementId, [aId]));
+        Assert.Equal(BasketState.Pending, afterBlind.Session.BasketState);
+        Assert.Equal(milkExit.Movement.MovementId, afterBlind.Session.CurrentExitMovementId);
+        Assert.Contains(afterBlind.Session.ExitChoices, choice => choice.SessionItemIds.SequenceEqual([milk600Id]));
+        Assert.Contains(afterBlind.Session.ExitChoices, choice =>
+            choice.SessionItemIds.Count == 2 && choice.SessionItemIds.Contains(milk500Id) && choice.SessionItemIds.Contains(dId));
+
+        var settled = await _cart.InvokeAsync<CartMovementResult>("ConfirmExitChoice", _session,
+            await ChoiceAsync(milkExit.Movement.MovementId, [milk600Id]));
+        Assert.Equal(BasketState.Verified, settled.Session.BasketState);
+        Assert.Contains(settled.Session.Items, item => item.Id == milk500Id);
+        Assert.Equal(2, settled.Session.Items.Count);
+        Assert.True(settled.Session.CanCheckout);
+    }
+
+    [Fact]
+    public async Task IdenticalSkuSubsetsDoNotExhaustExitSearchBudget()
+    {
+        await _factory.InDatabaseAsync(async db =>
+        {
+            (await db.ProductVariants.SingleAsync(item => item.Barcode == "A")).WeightG = 60;
+            (await db.ProductVariants.SingleAsync(item => item.Barcode == "E")).WeightG = 55;
+            await db.SaveChangesAsync();
+        });
+
+        // 18 identical 60g items (1080g) + 6 identical 55g items (330g) -> scale = 1410g.
+        var enters = Enumerable.Repeat(Enter("A"), 18).Concat(Enumerable.Repeat(Enter("E"), 6)).ToList();
+        await ReportAsync(enters, new(0, 1410, true));
+
+        // Blind exit of all 6 x 55g items (330g): sibling deduplication resolves uniquely in milliseconds instead of hitting 10,000 steps.
+        var exited = await ReportAsync([Exit(null)], new(1410, 1080, true));
+        Assert.Equal(BasketState.Verified, exited.Session.BasketState);
+        Assert.Equal(18, exited.Session.Items.Count);
+        Assert.All(exited.Session.Items, item => Assert.Equal("A", item.Barcode));
+        Assert.True(exited.Session.CanCheckout);
+    }
+
+    [Fact]
+    public async Task ChainedQueuedExitsCannotReuseTheSamePendingUncertaintyIndefinitely()
+    {
+        await _factory.InDatabaseAsync(async db =>
+        {
+            var product = await db.Products.SingleAsync();
+            product.WeightTolerancePercent = 3m;
+            (await db.ProductVariants.SingleAsync(item => item.Barcode == "A")).WeightG = 1000;
+            (await db.ProductVariants.SingleAsync(item => item.Barcode == "B")).WeightG = 200;
+            (await db.ProductVariants.SingleAsync(item => item.Barcode == "D")).WeightG = 200;
+            (await db.ProductVariants.SingleAsync(item => item.Barcode == "MILK")).WeightG = 5000;
+            await db.SaveChangesAsync();
+        });
+
+        // Two 1000g items + 70g unknown -> Pending = 70 +- 60 (max possible Pending = 130g).
+        await ReportAsync([Enter("A"), Enter("A")], new(0, 2070, true));
+        var withHeavy = await ReportAsync([Enter("MILK"), Enter("B"), Enter("D")], new(2070, 7470, true));
+        var bId = withHeavy.Session.Items.Single(item => item.Barcode == "B").Id;
+
+        // M3 opens queue (-200g -> [B] vs [D]); M4 (-70g), M5 (-60g), M6 (-60g), M7 (-60g) queue behind it (total 250g > 136g!).
+        var m3 = await ReportAsync([Exit(null)], new(7470, 7270, true));
+        await ReportAsync([Exit(null)], new(7270, 7200, true));
+        await ReportAsync([Exit(null)], new(7200, 7140, true));
+        await ReportAsync([Exit(null)], new(7140, 7080, true));
+        await ReportAsync([Exit(null)], new(7080, 7020, true));
+
+        // Confirming M3=[B] settles M4 (70g) and M5 (60g -> exhausts remaining uncertainty), then M6 (60g) MUST fail with NO_EXIT_MATCH!
+        var result = await _cart.InvokeAsync<CartMovementResult>("ConfirmExitChoice", _session,
+            await ChoiceAsync(m3.Movement.MovementId, [bId]));
+        Assert.Equal(BasketState.NeedsStaff, result.Session.BasketState);
+        Assert.Equal("NO_EXIT_MATCH", result.Session.StaffRequestReason);
+        Assert.False(result.Session.CanCheckout);
+    }
+
+    [Fact]
+    public async Task RepeatedKnownInvoiceExitsNeverDriftPendingUpperBoundUpward()
+    {
+        await _factory.InDatabaseAsync(async db =>
+        {
+            var product = await db.Products.SingleAsync();
+            product.WeightTolerancePercent = 3m;
+            (await db.ProductVariants.SingleAsync(item => item.Barcode == "MILK")).WeightG = 5000;
+            (await db.ProductVariants.SingleAsync(item => item.Barcode == "B")).WeightG = 195;
+            (await db.ProductVariants.SingleAsync(item => item.Barcode == "C")).WeightG = 300;
+            await db.SaveChangesAsync();
+        });
+
+        await ReportAsync([Enter("MILK"), Enter("B")], new(0, 5195, true));
+        await ReportAsync([Enter(null)], new(5195, 5295, true)); // Pending = 100 +- 0g
+
+        // Repeat 20 cycles of Enter C (+292g) and Exit C (-292g, odd maxUnseenPending=1).
+        CartMovementResult latest = null!;
+        for (var i = 0; i < 20; i++)
+        {
+            await ReportAsync([Enter("C")], new(5295, 5587, true));
+            latest = await ReportAsync([Exit("C")], new(5587, 5295, true));
+            Assert.True(latest.Session.PendingWeightG + latest.Session.PendingWeightUncertaintyG <= 100);
+        }
+
+        // Removing B (195g) blindly must NEVER offer [] because Pending upper bound stayed capped at 100g (< 195g).
+        var blindB = await ReportAsync([Exit(null)], new(5295, 5100, true));
+        Assert.DoesNotContain(blindB.Session.ExitChoices, choice => choice.SessionItemIds.Count == 0);
+    }
+
+    [Fact]
+    public async Task SiblingDeduplicationDoesNotSkipUnitWithDifferentBarcodeAfterMidSessionCatalogRename()
+    {
+        // Enter A (100g), rename catalog barcode "A" -> "A-NEW", enter second unit ("A-NEW", same VariantId/weight/price), plus 100g Pending.
+        await ReportAsync([Enter("A")], new(0, 100, true));
+        await _factory.InDatabaseAsync(async db =>
+        {
+            (await db.ProductVariants.SingleAsync(item => item.Barcode == "A")).Barcode = "A-NEW";
+            await db.SaveChangesAsync();
+        });
+        var second = await ReportAsync([Enter("A-NEW")], new(100, 200, true));
+        var renamedUnitId = second.Session.Items.Single(item => item.Barcode == "A-NEW").Id;
+        await ReportAsync([Enter(null)], new(200, 300, true));
+
+        // Identified Exit("A-NEW") (100g) must offer BOTH [] and [renamedUnitId], NOT wrongly auto-settle as PendingOnly!
+        var exit = await ReportAsync([Exit("A-NEW")], new(300, 200, true));
+        Assert.Equal(BasketState.Pending, exit.Session.BasketState);
+        Assert.Equal(exit.Movement.MovementId, exit.Session.CurrentExitMovementId);
+        Assert.Contains(exit.Session.ExitChoices, choice => choice.SessionItemIds.Count == 0);
+        Assert.Contains(exit.Session.ExitChoices, choice => choice.SessionItemIds.SequenceEqual([renamedUnitId]));
+    }
+
+    [Fact]
+    public async Task RequiresInvoiceUnitUsesObservationWeightSoMidSessionWeightReductionAllowsUnbilledPendingExit()
+    {
+        await _factory.InDatabaseAsync(async db =>
+        {
+            (await db.Products.SingleAsync()).WeightTolerancePercent = 3m;
+            (await db.ProductVariants.SingleAsync(item => item.Barcode == "A")).WeightG = 500;
+            await db.SaveChangesAsync();
+        });
+
+        var initial = await ReportAsync([Enter("A")], new(0, 500, true));
+        var oldAId = Assert.Single(initial.Session.Items).Id;
+
+        // Catalog reduces A's weight from 500g to 200g; unbilled 200g pack enters blindly then exits recognized as "A".
+        await _factory.InDatabaseAsync(async db =>
+        {
+            (await db.ProductVariants.SingleAsync(item => item.Barcode == "A")).WeightG = 200;
+            await db.SaveChangesAsync();
+        });
+        await ReportAsync([Enter(null)], new(500, 700, true));
+        var exit = await ReportAsync([Exit("A")], new(700, 500, true));
+
+        Assert.Equal(BasketState.Verified, exit.Session.BasketState);
+        Assert.Equal(0, exit.Session.PendingWeightG);
+        Assert.Equal(oldAId, Assert.Single(exit.Session.Items).Id);
+        Assert.True(exit.Session.CanCheckout);
+    }
+
+    [Fact]
+    public async Task SettleExitExactIntervalSubtractionPreventsContinuityErrorAndGhostPendingOnEmptyCart()
+    {
+        await _factory.InDatabaseAsync(async db =>
+        {
+            var product = await db.Products.SingleAsync();
+            product.WeightTolerancePercent = 5m;
+            (await db.ProductVariants.SingleAsync(item => item.Barcode == "MILK")).WeightG = 1000;
+            (await db.ProductVariants.SingleAsync(item => item.Barcode == "A")).WeightG = 50;
+            (await db.ProductVariants.SingleAsync(item => item.Barcode == "B")).WeightG = 200;
+            (await db.ProductVariants.SingleAsync(item => item.Barcode == "E")).WeightG = 30;
+            await db.SaveChangesAsync();
+        });
+
+        // Part A: S(1000g +-5%, actual 1050) + A(50g) + 50g unknown; M3 blind exits S, M4 blind exits 50g.
+        // Confirming M3=[S] must preserve Pending uncertainty [0..50] so an honest Enter B(200g) does NOT fail WEIGHT_CONTINUITY_MISMATCH.
+        var init = await ReportAsync([Enter("MILK"), Enter("A")], new(0, 1100, true));
+        var milkId = init.Session.Items.Single(item => item.Barcode == "MILK").Id;
+        var aId = init.Session.Items.Single(item => item.Barcode == "A").Id;
+        await ReportAsync([Enter(null)], new(1100, 1150, true));
+        var m3 = await ReportAsync([Exit(null)], new(1150, 100, true));
+        var m4 = await ReportAsync([Exit(null)], new(100, 50, true));
+        await _cart.InvokeAsync<CartMovementResult>("ConfirmExitChoice", _session,
+            await ChoiceAsync(m3.Movement.MovementId, [milkId]));
+
+        var enterB = await ReportAsync([Enter("B")], new(50, 250, true));
+        Assert.Equal(BasketState.Pending, enterB.Session.BasketState);
+        Assert.NotEqual("WEIGHT_CONTINUITY_MISMATCH", enterB.Movement.ReasonCode);
+        var clearM4 = await _cart.InvokeAsync<CartMovementResult>("ConfirmExitChoice", _session,
+            await ChoiceAsync(m4.Movement.MovementId, [aId]));
+        await ReportAsync([Exit("B")], new(250, 50, true));
+        var clearAll = await ReportAsync([Exit(null)], new(50, 0, true));
+        Assert.Equal(BasketState.Verified, clearAll.Session.BasketState);
+
+        // Part B: 4 chained blind exits emptying cart to 0g must NOT leave ghost Pending causing BASKET_WEIGHT_MISMATCH.
+        await ReportAsync([Enter("E")], new(0, 32, true));
+        await ReportAsync([Enter(null)], new(32, 115, true));
+        var q1 = await ReportAsync([Exit(null)], new(115, 32, true));
+        await ReportAsync([Exit(null)], new(32, 0, true));
+        await ReportAsync([Enter(null)], new(0, 3, true));
+        await ReportAsync([Exit(null)], new(3, 0, true));
+        await ReportAsync([Enter(null)], new(0, 32, true));
+        await ReportAsync([Exit(null)], new(32, 0, true));
+
+        var emptied = await _cart.InvokeAsync<CartMovementResult>("ConfirmExitChoice", _session,
+            await ChoiceAsync(q1.Movement.MovementId, []));
+        Assert.Equal(BasketState.Verified, emptied.Session.BasketState);
+        Assert.Equal(0, emptied.Session.PendingWeightG);
+        Assert.Empty(emptied.Session.Items);
+        Assert.True(emptied.Session.CanCheckout);
+    }
+
+    [Fact]
+    public async Task PropagatePendingToLaterNeverInflatesPendingHeadroomWhenUnderweightItemsExit()
+    {
+        await _factory.InDatabaseAsync(async db =>
+        {
+            var product = await db.Products.SingleAsync();
+            product.WeightTolerancePercent = 5m;
+            (await db.ProductVariants.SingleAsync(item => item.Barcode == "MILK")).WeightG = 1000;
+            (await db.ProductVariants.SingleAsync(item => item.Barcode == "A")).WeightG = 100;
+            (await db.ProductVariants.SingleAsync(item => item.Barcode == "C")).WeightG = 2000;
+            await db.SaveChangesAsync();
+        });
+
+        // Two underweight 960g MILKs + A(100g) + C(2090g) + only 20g unknown Pending.
+        var init = await ReportAsync([Enter("MILK"), Enter("MILK"), Enter("A"), Enter("C")], new(0, 4110, true));
+        var milks = init.Session.Items.Where(item => item.Barcode == "MILK").Select(item => item.Id).ToArray();
+        await ReportAsync([Enter(null)], new(4110, 4130, true));
+
+        // Blind exits of both 960g MILKs followed by identified Exit("A") (100g).
+        var m3 = await ReportAsync([Exit(null)], new(4130, 3170, true));
+        await ReportAsync([Exit(null)], new(3170, 2210, true));
+        await ReportAsync([Exit("A")], new(2210, 2110, true));
+
+        // Confirming M3=[milk0] cascades M4=[milk1] AND must keep M5's Pending capped at 20g (< 95g) so A auto-removes cleanly!
+        var settled = await _cart.InvokeAsync<CartMovementResult>("ConfirmExitChoice", _session,
+            await ChoiceAsync(m3.Movement.MovementId, [milks[0]]));
+        Assert.Equal(BasketState.Pending, settled.Session.BasketState);
+        Assert.Null(settled.Session.CurrentExitMovementId);
+        Assert.DoesNotContain(settled.Session.Items, item => item.Barcode == "A");
+        Assert.Equal("C", Assert.Single(settled.Session.Items).Barcode);
+    }
+
+    [Fact]
+    public async Task SimultaneousHeavyEnterWithPositiveToleranceAndLighterExitQueuesCleanlyWhilePendingExists()
+    {
+        await _factory.InDatabaseAsync(async db =>
+        {
+            var product = await db.Products.SingleAsync();
+            product.WeightTolerancePercent = 5m;
+            (await db.ProductVariants.SingleAsync(item => item.Barcode == "A")).WeightG = 50;
+            (await db.ProductVariants.SingleAsync(item => item.Barcode == "MILK")).WeightG = 1000;
+            await db.SaveChangesAsync();
+        });
+
+        var init = await ReportAsync([Enter("A")], new(0, 50, true));
+        var aId = Assert.Single(init.Session.Items).Id;
+        await ReportAsync([Enter(null)], new(50, 150, true)); // Pending = 100g
+
+        // Enter MILK (1000g +-5%, actual 1050g) + Exit A (50g) -> net delta = +1000g -> remainder = 0, unc = 50 ([0..50]).
+        var swap = await ReportAsync([Enter("MILK"), Exit("A")], new(150, 1150, true));
+        Assert.Equal(BasketState.Pending, swap.Session.BasketState);
+        Assert.Equal(swap.Movement.MovementId, swap.Session.CurrentExitMovementId);
+        Assert.Contains(swap.Session.ExitChoices, choice => choice.SessionItemIds.SequenceEqual([aId]));
+
+        // Confirming [A] cleanly removes A while keeping MILK inside.
+        var confirmed = await _cart.InvokeAsync<CartMovementResult>("ConfirmExitChoice", _session,
+            await ChoiceAsync(swap.Movement.MovementId, [aId]));
+        Assert.Equal(BasketState.Pending, confirmed.Session.BasketState);
+        Assert.Null(confirmed.Session.CurrentExitMovementId);
+        Assert.Equal("MILK", Assert.Single(confirmed.Session.Items).Barcode);
+    }
+
+    [Fact]
+    public async Task SelectionLeavesLaterEvidenceDoesNotDoubleSpendPendingAcrossMultiObservationLaterExit()
+    {
+        await _factory.InDatabaseAsync(async db =>
+        {
+            (await db.Products.SingleAsync()).WeightTolerancePercent = 5m;
+            await db.SaveChangesAsync();
+        });
+
+        var init = await ReportAsync([Enter("A"), Enter("D")], new(0, 200, true));
+        var aId = init.Session.Items.Single(item => item.Barcode == "A").Id;
+        var dId = init.Session.Items.Single(item => item.Barcode == "D").Id;
+        await ReportAsync([Enter(null)], new(200, 300, true)); // Pending = 100g
+
+        // M3: blind exit 100g (D), M4: identified Exit("A") + Exit("A") (200g -> needs invoice A + 100g Pending).
+        var m3 = await ReportAsync([Exit(null)], new(300, 200, true));
+        var m4 = await ReportAsync([Exit("A"), Exit("A")], new(200, 0, true));
+
+        // M3 MUST reject [A] (because M4 cannot draw 190g from 100g Pending) and offer only [D] (never [A])!
+        Assert.DoesNotContain(m4.Session.ExitChoices, choice => choice.SessionItemIds.SequenceEqual([aId]));
+        Assert.Contains(m4.Session.ExitChoices, choice => choice.SessionItemIds.SequenceEqual([dId]));
+
+        var settled = await _cart.InvokeAsync<CartMovementResult>("ConfirmExitChoice", _session,
+            await ChoiceAsync(m3.Movement.MovementId, [dId]));
+        Assert.Equal(BasketState.Verified, settled.Session.BasketState);
+        Assert.Empty(settled.Session.Items);
+        Assert.True(settled.Session.CanCheckout);
+    }
+
+    [Fact]
+    public async Task UntargetedEarlierExitPrefersNonDistinguishedSiblingOverLaterExplicitTarget()
+    {
+        await _factory.InDatabaseAsync(async db =>
+        {
+            (await db.Products.SingleAsync()).WeightTolerancePercent = 5m;
+            (await db.ProductVariants.SingleAsync(item => item.Barcode == "E")).WeightG = 50;
+            await db.SaveChangesAsync();
+        });
+
+        var init = await ReportAsync([Enter("A"), Enter("A"), Enter("E")], new(0, 250, true));
+        var aItems = init.Session.Items.Where(item => item.Barcode == "A").OrderBy(item => item.AddedAt).ThenBy(item => item.Id).ToArray();
+        var a1 = aItems[0].Id;
+        var a2 = aItems[1].Id;
+        await ReportAsync([Enter(null)], new(250, 300, true)); // Pending = 50g
+
+        // M3: untargeted Exit("A") + 50g unseen Pending -> drop 150g.
+        var m3 = await ReportAsync([Exit("A")], new(300, 150, true));
+        await ReportAsync([Enter(null)], new(150, 200, true)); // +50g Pending -> 100g
+
+        // M5: Exit("A", Target=a1) + unseen 50g -> drop 150g.
+        var m5 = await ReportAsync([Exit("A") with { SessionItemId = a1 }, Exit(null)], new(200, 50, true));
+
+        // M3 must offer [a2] (leaving a1 for M5!) and confirming [a2] advances cleanly to M5 (NOT NO_EXIT_MATCH!),
+        // where M5 offers both [a1] (+50g Pending) and [a1, E] (+0g Pending).
+        Assert.Contains(m5.Session.ExitChoices, choice => choice.SessionItemIds.SequenceEqual([a2]));
+        var afterM3 = await _cart.InvokeAsync<CartMovementResult>("ConfirmExitChoice", _session,
+            await ChoiceAsync(m3.Movement.MovementId, [a2]));
+        Assert.Equal(BasketState.Pending, afterM3.Session.BasketState);
+        Assert.Equal(m5.Movement.MovementId, afterM3.Session.CurrentExitMovementId);
+        Assert.Contains(afterM3.Session.ExitChoices, choice => choice.SessionItemIds.SequenceEqual([a1]));
+
+        var settled = await _cart.InvokeAsync<CartMovementResult>("ConfirmExitChoice", _session,
+            await ChoiceAsync(m5.Movement.MovementId, [a1]));
+        Assert.Null(settled.Session.CurrentExitMovementId);
+        Assert.NotEqual(BasketState.NeedsStaff, settled.Session.BasketState);
+        Assert.Equal("E", Assert.Single(settled.Session.Items).Barcode);
+        // Because A1/A2 each had +-5g tolerance and E (50g +-3g) remains on the scale, up to 3g unknown could still sit with a 47g E;
+        // once E leaves (scale=0g), the Interval Observer proves [0..0] and restores Verified cleanly.
+        Assert.True(settled.Session.PendingWeightG + settled.Session.PendingWeightUncertaintyG <= 3);
+
+        var emptied = await ReportAsync([Exit("E")], new(50, 0, true));
+        Assert.Equal(BasketState.Verified, emptied.Session.BasketState);
+        Assert.Empty(emptied.Session.Items);
+        Assert.Equal(0, emptied.Session.PendingWeightG);
+        Assert.True(emptied.Session.CanCheckout);
+    }
+
+    [Fact]
+    public async Task SimultaneousHeavyUnderweightKnownEnterAndLightUnknownEnterRecordsPendingInsteadOfNeedsStaff()
+    {
+        await _factory.InDatabaseAsync(async db =>
+        {
+            var product = await db.Products.SingleAsync();
+            product.WeightTolerancePercent = 5m;
+            (await db.ProductVariants.SingleAsync(item => item.Barcode == "MILK")).WeightG = 1000;
+            (await db.ProductVariants.SingleAsync(item => item.Barcode == "E")).WeightG = 25;
+            await db.SaveChangesAsync();
+        });
+
+        // MILK (1000g +-5%, physical 960g) + weak Enter E (25g, conf 0.50f) in one movement -> actual 985, remainder = -15, unc = 50 ([0..35]).
+        var entered = await ReportAsync([Enter("MILK"), Enter("E") with { Confidence = 0.50f }], new(0, 985, true));
+        Assert.Equal(BasketState.Pending, entered.Session.BasketState);
+        Assert.Equal("MILK", Assert.Single(entered.Session.Items).Barcode);
+        Assert.True(entered.Session.PendingWeightG > 0);
+        Assert.True(entered.Session.PendingWeightG + entered.Session.PendingWeightUncertaintyG <= 35);
+
+        // Exiting MILK (960g) and the 25g unknown empties the cart cleanly back to Verified.
+        await ReportAsync([Exit("MILK")], new(985, 25, true));
+        var emptied = await ReportAsync([Exit(null)], new(25, 0, true));
+        Assert.Equal(BasketState.Verified, emptied.Session.BasketState);
+        Assert.Empty(emptied.Session.Items);
+        Assert.Equal(0, emptied.Session.PendingWeightG);
+        Assert.True(emptied.Session.CanCheckout);
+    }
+
+    [Fact]
+    public async Task EarlierUntargetedExitWhilePendingExistsNeverStealsUnitTargetedByLaterQueuedExit()
+    {
+        await _factory.InDatabaseAsync(async db =>
+        {
+            (await db.Products.SingleAsync()).WeightTolerancePercent = 3m;
+            await db.SaveChangesAsync();
+        });
+
+        // Two identical B (200g +-3%) units (unit1 oldest, unit2 newer) + 500g Pending.
+        var init = await ReportAsync([Enter("B"), Enter("B")], new(0, 400, true));
+        var bUnits = init.Session.Items.OrderBy(item => item.AddedAt).ThenBy(item => item.Id).ToArray();
+        var unit1 = bUnits[0].Id;
+        var unit2 = bUnits[1].Id;
+        await ReportAsync([Enter(null)], new(400, 900, true));
+
+        // q1: untargeted Exit("B") (200g); q2: explicitly targeted Exit("B", Target = unit1) (200g).
+        var q1 = await ReportAsync([Exit("B")], new(900, 700, true));
+        var q2 = await ReportAsync([Exit("B") with { SessionItemId = unit1 }], new(700, 500, true));
+
+        // q1 MUST offer [unit2] and MUST NOT offer [unit1] (reserved for q2 even while Pending > 0).
+        Assert.DoesNotContain(q2.Session.ExitChoices, choice => choice.SessionItemIds.SequenceEqual([unit1]));
+        Assert.Contains(q2.Session.ExitChoices, choice => choice.SessionItemIds.SequenceEqual([unit2]));
+
+        // Confirming q1=[unit2] automatically settles q2=[unit1] cleanly without NO_EXIT_MATCH.
+        var settled = await _cart.InvokeAsync<CartMovementResult>("ConfirmExitChoice", _session,
+            await ChoiceAsync(q1.Movement.MovementId, [unit2]));
+        Assert.Equal(BasketState.Pending, settled.Session.BasketState);
+        Assert.Null(settled.Session.CurrentExitMovementId);
+        Assert.Empty(settled.Session.Items);
+        Assert.Equal(500, settled.Session.PendingWeightG);
+    }
+
+    [Fact]
+    public void KnownUnbilledShortCircuitRespectsLaterQueuedEvidenceAndDoesNotForcePendingOnlyWhenEmpty()
+    {
+        var sessionId = Guid.NewGuid();
+        var vA = Guid.NewGuid();
+        var vB = Guid.NewGuid();
+        var vC = Guid.NewGuid();
+        var invoice = new List<SessionItem>
+        {
+            new() { Id = Guid.NewGuid(), SessionId = sessionId, VariantId = vA, Barcode = "A", UnitPriceMinor = 1000,
+                ExpectedWeightG = 100, WeightTolerancePercent = 3m, BasketPresence = BasketPresence.Inside, PlacementSequence = 1 }
+        };
+        var q1 = new CartMovement
+        {
+            Id = Guid.NewGuid(), SessionId = sessionId, Sequence = 2, Status = CartMovementStatus.NeedsConfirmation,
+            UnconfirmedExitWeightG = 250, ExitPendingWeightG = 400,
+            Items = [new CartMovementItem { Id = Guid.NewGuid(), Action = CartItemAction.Exit, Effect = CartItemEffect.None,
+                VariantId = vB, DetectedBarcode = "B", ExpectedWeightG = 250, WeightTolerancePercent = 3m }]
+        };
+        var q2 = new CartMovement
+        {
+            Id = Guid.NewGuid(), SessionId = sessionId, Sequence = 3, Status = CartMovementStatus.NeedsConfirmation,
+            UnconfirmedExitWeightG = 300, ExitPendingWeightG = 400,
+            Items = [new CartMovementItem { Id = Guid.NewGuid(), Action = CartItemAction.Exit, Effect = CartItemEffect.None,
+                VariantId = vC, DetectedBarcode = "C", ExpectedWeightG = 300, WeightTolerancePercent = 3m }]
+        };
+
+        var result = CartExitQueue.Find(invoice, q1, [q1, q2]);
+        Assert.Empty(result.Choices);
+        Assert.False(result.PendingOnly);
+    }
+
+    [Fact]
+    public async Task SelectionMatchesIdentificationUsesMatchedSessionItemSnapshotWeightAfterCatalogWeightIncrease()
+    {
+        await _factory.InDatabaseAsync(async db =>
+        {
+            (await db.Products.SingleAsync()).WeightTolerancePercent = 3m;
+            (await db.ProductVariants.SingleAsync(item => item.Barcode == "A")).WeightG = 500;
+            (await db.ProductVariants.SingleAsync(item => item.Barcode == "B")).WeightG = 300;
+            await db.SaveChangesAsync();
+        });
+
+        await ReportAsync([Enter("A"), Enter("B")], new(0, 800, true));
+
+        // Catalog updates A's weight from 500g to 800g mid-session.
+        await _factory.InDatabaseAsync(async db =>
+        {
+            (await db.ProductVariants.SingleAsync(item => item.Barcode == "A")).WeightG = 800;
+            await db.SaveChangesAsync();
+        });
+
+        // Shopper removes both old A (500g) and B (300g) -> scale drops 800 -> 0 while camera sees Exit("A") only.
+        // Using matched snapshot weight (500g) instead of post-edit 800g lets [A, B] resolve cleanly instead of NO_EXIT_MATCH!
+        var exited = await ReportAsync([Exit("A")], new(800, 0, true));
+        Assert.Equal(BasketState.Verified, exited.Session.BasketState);
+        Assert.Empty(exited.Session.Items);
+        Assert.True(exited.Session.CanCheckout);
+    }
+
+    [Fact]
+    public void DistinctWeightDuplicateBarcodeSiblingsAreBothEnumeratedInsteadOfGreedyLockingOldest()
+    {
+        var sessionId = Guid.NewGuid();
+        var variantId = Guid.NewGuid();
+        var oldUnit = new SessionItem
+        {
+            Id = Guid.NewGuid(), SessionId = sessionId, VariantId = variantId, Barcode = "B3",
+            UnitPriceMinor = 400, ExpectedWeightG = 500, WeightTolerancePercent = 5m,
+            BasketPresence = BasketPresence.Inside, PlacementSequence = 1, AddedAt = DateTime.UtcNow.AddMinutes(-2)
+        };
+        var newUnit = new SessionItem
+        {
+            Id = Guid.NewGuid(), SessionId = sessionId, VariantId = variantId, Barcode = "B3",
+            UnitPriceMinor = 400, ExpectedWeightG = 571, WeightTolerancePercent = 0m,
+            BasketPresence = BasketPresence.Inside, PlacementSequence = 2, AddedAt = DateTime.UtcNow.AddMinutes(-1)
+        };
+        var report = new CartMovement
+        {
+            Id = Guid.NewGuid(), SessionId = sessionId, Sequence = 3, Status = CartMovementStatus.NeedsConfirmation,
+            UnconfirmedExitWeightG = 600, ExitWeightUncertaintyG = 57,
+            ExitPendingWeightG = 3, ExitPendingUncertaintyG = 19,
+            Items = [new CartMovementItem { Id = Guid.NewGuid(), Action = CartItemAction.Exit, Effect = CartItemEffect.None,
+                VariantId = variantId, DetectedBarcode = "B3", ExpectedWeightG = 571, WeightTolerancePercent = 0m }]
+        };
+
+        var result = CartExitQueue.Find([oldUnit, newUnit], report, [report]);
+        Assert.Contains(result.Choices, choice => choice.SessionItemIds.SequenceEqual([oldUnit.Id]));
+        Assert.Contains(result.Choices, choice => choice.SessionItemIds.SequenceEqual([newUnit.Id]));
     }
 
     private async Task<CartMovementRequest> RequestAsync(IReadOnlyList<CartMovementItemRequest> items, BasketWeightDto? weight = null)

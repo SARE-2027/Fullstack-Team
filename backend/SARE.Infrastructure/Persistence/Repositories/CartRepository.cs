@@ -11,6 +11,12 @@ public class CartRepository(AppDbContext db) : ICartRepository
     public async Task<Cart?> GetByIdAsync(string cartId, CancellationToken ct = default)
         => await db.Carts.FirstOrDefaultAsync(c => c.Id == cartId, ct);
 
+    public Task<string?> GetTokenHashNoTrackingAsync(string cartId, CancellationToken ct = default) =>
+        db.Carts.AsNoTracking()
+            .Where(c => c.Id == cartId)
+            .Select(c => c.TokenHash)
+            .FirstOrDefaultAsync(ct);
+
     public async Task<IReadOnlyList<CartFleetSnapshot>> GetAllFleetSnapshotsAsync(CancellationToken ct = default)
     {
         var carts = await db.Carts.AsNoTracking().ToListAsync(ct);

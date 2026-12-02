@@ -57,6 +57,8 @@ public class AppDbContext(DbContextOptions<AppDbContext> options, TimeProvider? 
         return base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
     }
 
+    private static DateTime TruncateToMicroseconds(DateTime value) => value.AddTicks(-(value.Ticks % 10));
+
     private void StampTimestamps()
     {
         var now = _timeProvider.GetUtcNow().UtcDateTime;
@@ -83,11 +85,23 @@ public class AppDbContext(DbContextOptions<AppDbContext> options, TimeProvider? 
                     refreshToken.CreatedAtUtc = now;
                     break;
                 case Session session:
-                    if (entry.State == EntityState.Added && session.StartedAt == default)
+                    var nowUs = TruncateToMicroseconds(now);
+                    if (entry.State == EntityState.Added)
                     {
-                        session.StartedAt = now;
+                        session.StartedAt = session.StartedAt == default ? nowUs : TruncateToMicroseconds(session.StartedAt);
+                        session.LastActivityAt = nowUs;
                     }
-                    session.LastActivityAt = now;
+                    else
+                    {
+                        var previous = TruncateToMicroseconds(
+                            entry.OriginalValues.GetValue<DateTime>(nameof(Session.LastActivityAt)));
+                        session.LastActivityAt = nowUs > previous ? nowUs : previous.AddTicks(10);
+                    }
+                    if (session.ClosedAt.HasValue)
+                    {
+                        var closedUs = TruncateToMicroseconds(session.ClosedAt.Value);
+                        session.ClosedAt = closedUs < session.StartedAt ? session.StartedAt : closedUs;
+                    }
                     break;
                 case SessionItem item when entry.State == EntityState.Added && item.AddedAt == default:
                     item.AddedAt = now;

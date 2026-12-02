@@ -729,6 +729,53 @@ public sealed class CartMovementProcessingTests : IAsyncLifetime
         Assert.Equal("MOVEMENT_ALREADY_RECORDED", ex.ErrorCode);
     }
 
+    [Fact]
+    public async Task WeightSupportedNeverRescuesPhantomEnterOnNegativeResidualOrAlreadyExplainedScaleDelta()
+    {
+        await _factory.InDatabaseAsync(async db =>
+        {
+            var product = await db.Products.SingleAsync();
+            product.WeightTolerancePercent = 5m;
+            (await db.ProductVariants.SingleAsync(item => item.Barcode == "A")).WeightG = 5000;
+            (await db.ProductVariants.SingleAsync(item => item.Barcode == "B")).WeightG = 200;
+            (await db.ProductVariants.SingleAsync(item => item.Barcode == "C")).WeightG = 50;
+            await db.SaveChangesAsync();
+        });
+
+        // Case 1: +1g variance inside A's [4750..5250] range must NOT rescue phantom weak Enter B (200g, conf 0.01).
+        var alreadyExplained = await SendAsync(
+            [Enter("A"), Enter("B") with { Confidence = 0.01f }],
+            new(0, 5001, true));
+        Assert.DoesNotContain(alreadyExplained.Session.Items, item => item.Barcode == "B");
+        var phantomB = alreadyExplained.Movement.Items.Single(item => item.Barcode == "B");
+        Assert.NotEqual("WEIGHT_SUPPORTED", phantomB.ReasonCode);
+
+        // Start a fresh session for Case 2: negative residual must NOT rescue phantom weak Enter C (50g, conf 0.01).
+        await RecoverAsync();
+        await _cart.InvokeAsync<CartSummaryResponse>("CloseSession", _sessionId);
+        _sessionId = (await _cart.InvokeAsync<CartSummaryResponse>("StartSession", new CartStartSessionRequest())).SessionId;
+        _sequence = 0;
+
+        await _factory.InDatabaseAsync(async db =>
+        {
+            (await db.ProductVariants.SingleAsync(item => item.Barcode == "A")).WeightG = 2000;
+            (await db.ProductVariants.SingleAsync(item => item.Barcode == "B")).WeightG = 2000;
+            await db.SaveChangesAsync();
+        });
+        await SendAsync([Enter("A"), Enter("B")], new(0, 4000, true));
+
+        // Exit A (-2000 +-100, actual -2050 -> initialResidual = -50) + phantom weak Enter C (50g, conf 0.01).
+        // C must NEVER be rescued as WEIGHT_SUPPORTED or billed (and session cannot checkout as Verified);
+        // because -50 + 100 = +50 > 0, it safely enters Pending [0..50] without overcharging C.
+        var negativeResidual = await SendAsync(
+            [Exit("A"), Enter("C") with { Confidence = 0.01f }],
+            new(4000, 1950, true));
+        Assert.Equal(BasketState.Pending, negativeResidual.Session.BasketState);
+        Assert.False(negativeResidual.Session.CanCheckout);
+        Assert.DoesNotContain(negativeResidual.Session.Items, item => item.Barcode == "C");
+        Assert.NotEqual("WEIGHT_SUPPORTED", negativeResidual.Movement.Items.Single(item => item.Barcode == "C").ReasonCode);
+    }
+
     private sealed class FrozenTimeProvider(DateTimeOffset utcNow) : TimeProvider
     {
         public override DateTimeOffset GetUtcNow() => utcNow;

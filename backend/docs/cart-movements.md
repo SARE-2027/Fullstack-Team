@@ -46,7 +46,7 @@ Enter=1, Exit=2, CancelScan=3. Source/identity/confidence decisions belong to ea
 | --- | --- |
 | Scan | A new billed Unconfirmed unit, held outside expected basket mass. |
 | High-confidence Enter | Accept the available variant independently (default threshold 0.90). |
-| One low-confidence Enter candidate | Compare its catalog/snapshot weight with the unexplained residual after known physical items (including net-zero swaps such as a known Exit paired with a weak Enter). Record WEIGHT_SUPPORTED if the residual is non-zero and agrees; retain the original confidence. Low-confidence Exits are never promoted here — they stay unidentified so the exit queue resolves unique weight matches or asks the shopper when items share weights. |
+| One low-confidence Enter candidate | Compare its catalog/snapshot weight with the unexplained residual after known physical items (including net-zero swaps such as a known Exit paired with a weak Enter). Record WEIGHT_SUPPORTED only when the residual is strictly positive, the known items alone do not already explain the scale delta, and adding the candidate matches the scale delta (and any matched waiting scan has a known snapshot weight); retain the original confidence. Low-confidence Exits are never promoted here — they stay unidentified so the exit queue resolves unique weight matches or asks the shopper when items share weights. |
 | Missing barcode, missing confidence, unknown barcode or unsupported weak candidate | Keep it unidentified. No SKU or quantity is invented from mass. |
 
 Scanner observations contribute **zero** to the expected physical delta. Their later
@@ -171,8 +171,9 @@ The server validates:
 
 The result must lie in `0..Pending available at that exit ± effective tolerance`.
 Submitting an empty selection (`sessionItemIds: []`) when that exit had zero available
-Pending (`exitPendingWeightG == 0`) is always rejected as `EXIT_CHOICE_WEIGHT_MISMATCH`
-(even if the exit mass lies inside measurement uncertainty), freezing into `NeedsStaff`.
+Pending (`exitPendingWeightG == 0 && exitPendingUncertaintyG == 0`) is always rejected as
+`EXIT_CHOICE_WEIGHT_MISMATCH` (even if the exit mass lies inside measurement uncertainty),
+freezing into `NeedsStaff`.
 Invalid command metadata or duplicate item IDs fail immediately with HTTP `400`
 (`VALIDATION_FAILED`). Selected units
 are removed once, and pendingPart is deducted from Pending. This is a recorded human
@@ -291,9 +292,10 @@ one physical piece; repeated pieces have separate server IDs.
 - Audit Commit replaces the invoice once, retaining matching purchase prices and using
   current catalog prices for additional counted pieces. A failed commit leaves it unchanged.
 
-Checkout currently closes/recalculates the session and emits CheckoutSuccess with
-receipt information. Payment-provider integration and actual capture/refund are
-separate work; CheckoutSuccess alone is not confirmation from a payment provider.
+Checkout and payment flows are documented in [payments.md](payments.md); shelf pickup
+correlation is documented in [smart-shelves.md](smart-shelves.md). The admin
+`POST /api/v1/sessions/{sessionId}/checkout` endpoint closes/recalculates a session and
+emits `CheckoutSuccess` with receipt information.
 
 Administrator recovery uses the [staff recount](cart-staff-audit.md): request help,
 start the audit, scan the physical contents into its draft, send a final stable
@@ -330,12 +332,13 @@ without sacrificing standalone delta accuracy.
 still contains items that may already have left the scale).
 
 **Equations (`O = basketWeightG`, `[R_min, R_max]` = summed tolerance range of current `Inside` items):**
-1. **Known-exit zero inflation (`SettleExit`):** A fully identified invoice-only exit
-   (`IsKnownInvoiceExit == true`, `pendingPart == 0`) consumes zero Pending mass and adds
-   `0g` to `pendingWeightUncertaintyG`. Mixed or blind exits (`pendingPart > 0` or
-   unidentified invoice exit) conservatively add the exited items' tolerance range as a
-   temporary prediction bound so the true unknown weight is never dropped before the
-   measurement update runs.
+1. **Exact interval subtraction (`SettleExit`):** Settling any exit subtracts the physical
+   removed-unknown interval `[minRemoved, maxRemoved]` directly from the session's Pending
+   interval `[deltaMin, deltaMax]` (with `minRemoved = 0` for `IsKnownInvoiceExit`),
+   compressing via zero-drift floor compression so remaining uncertainty is never wiped to
+   `0` prematurely and the upper bound `P + Unc` never inflates. Queued later exits update
+   monotonically (`nextMax <= currentMax`) so removing items never fabricates phantom
+   Pending headroom.
 2. **Underweight guard (`O < R_min`):** Physically impossible for any non-negative unknown
    mass (`W_known + W_unknown >= R_min > O`). Immediately freezes the session into
    `NeedsStaff` (`BASKET_WEIGHT_MISMATCH`) instead of marking an underweight cart `Verified`.
@@ -346,13 +349,17 @@ still contains items that may already have left the scale).
    - **Empty intersection (`low > high`):** Physical contradiction between movement history
      and the current scale → freezes into `NeedsStaff` (`BASKET_WEIGHT_MISMATCH`).
    - **Zero collapse (`low == 0 && high == 0`):** Scale proves zero unknown mass remains →
-     sets `pendingWeightG = 0`, `pendingWeightUncertaintyG = 0`, and restores `Verified`.
+     sets `pendingWeightG = 0`, `pendingWeightUncertaintyG = 0`, closes any unresolved
+     `NeedsConfirmation` entries (including the current non-exit movement if it added temporary
+     Pending mass), and restores `Verified`.
    - **Tightened interval (`high > 0` and `low > deltaMin || high < deltaMax`):** Only when
      the absolute scale strictly narrows at least one bound does the observer re-center via
-     ceiling midpoint `pendingWeightG = (low + high + 1) / 2` (so `[0, 1]` never rounds down
-     to `0`) and `pendingWeightUncertaintyG = max(pendingWeightG - low, high - pendingWeightG)`.
-     When both bounds already match (`low == deltaMin && high == deltaMax`), the nominal delta
-     point estimate is preserved unchanged.
+     zero-drift floor compression (`pendingWeightG = (low + high) / 2`,
+     `pendingWeightUncertaintyG = high - pendingWeightG` for `high >= 2`, preserving the
+     upper bound `pendingWeightG + pendingWeightUncertaintyG == high` exactly; and `(1, 1)`
+     for `[0, 1]` so non-zero Pending never rounds down to `0`). When both bounds already
+     match (`low == deltaMin && high == deltaMax`), the nominal delta point estimate is
+     preserved unchanged.
 4. **Overweight guard (when `pendingWeightG == 0` and `O > R_max`):** Re-estimates Pending
    from `O - knownWeight` (`UNIDENTIFIED_WEIGHT`) so remaining unknown mass is never hidden.
 
@@ -401,5 +408,7 @@ dotnet ef database update --project backend/SARE.Infrastructure --startup-projec
 ```
 
 Migration generation/SQL inspection does not apply it to PostgreSQL. Integration tests
-use SQLite and do not verify physical camera or sensor accuracy. Shelf correlation,
-payments, customer ownership/history, and catalog/dashboard realtime remain separate work.
+use SQLite and do not verify physical camera or sensor accuracy. See
+[payments.md](payments.md), [smart-shelves.md](smart-shelves.md), and
+[session-realtime.md](session-realtime.md) for payments, session claim/ownership,
+shelf correlation, and live updates.

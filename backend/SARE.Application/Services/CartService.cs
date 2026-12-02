@@ -53,6 +53,7 @@ public class CartService(
         var hardwareToken = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32));
         cart.TokenHash = TokenHasher.HashToken(hardwareToken);
         await cartRepository.UpdateAsync(cart, cancellationToken);
+        await notifications.RevokeCartConnectionsAsync(cart.Id, cancellationToken);
 
         return new CartTokenRotationResponse(cart.Id, hardwareToken, UtcNow());
     }

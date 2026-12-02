@@ -17,7 +17,7 @@ public sealed partial class CartMovementService
             if (matches.PendingOnly)
                 SettleExit(session, head, [], reports, decision, "PENDING_WEIGHT_REMOVED", now);
             else if (matches.Complete && matches.Choices.Count == 1
-                && (head.ExitPendingWeightG == 0 || allowUniqueWithPending
+                && (head.ExitPendingWeightG == 0 && head.ExitPendingUncertaintyG == 0 || allowUniqueWithPending
                     || head.UnconfirmedExitWeightG!.Value > (long)head.ExitPendingWeightG
                         + head.ExitPendingUncertaintyG + head.ExitWeightUncertaintyG
                         && CartExitQueue.IsKnownInvoiceExit(selected, head)))
@@ -42,14 +42,10 @@ public sealed partial class CartMovementService
     private static void SettleExit(Session session, CartMovement report, IReadOnlyList<SessionItem> selected,
         List<CartMovement> reports, CartMovement decision, string reason, DateTime now)
     {
-        var invoiceWeight = selected.Sum(item => (long)item.ExpectedWeightG!.Value);
         var isKnownInvoiceExit = CartExitQueue.IsKnownInvoiceExit(selected, report);
-        var pendingPart = CartExitQueue.PendingPart(selected, report);
+        var rawPendingConsumed = CartExitQueue.RawPendingConsumed(selected, report);
         var range = CartWeightPolicy.Sum(selected.Select(CartMovementProcessor.UnitRange));
-        // A fully identified invoice-only exit consumes zero Pending mass, so it must not inflate Pending uncertainty.
-        var uncertainty = isKnownInvoiceExit ? 0
-            : report.ExitWeightUncertaintyG
-                + (int)Math.Max(Math.Abs(range.Min - invoiceWeight), Math.Abs(range.Max - invoiceWeight));
+        var uncertainty = CartExitQueue.SettlementUncertainty(selected, report);
 
         foreach (var item in selected)
         {
@@ -64,16 +60,24 @@ public sealed partial class CartMovementService
                 WeightTolerancePercent = item.WeightTolerancePercent, ReasonCode = reason
             });
         }
-        session.PendingWeightG -= pendingPart;
-        session.PendingWeightUncertaintyG = session.PendingWeightG == 0 ? 0
-            : Math.Min(1_000_000, session.PendingWeightUncertaintyG + uncertainty);
 
-        // الأسئلة اللاحقة كانت تحتوي الرصيد الأقدم؛ نطرح المستهلك دون إضافة مجهول دخل بعدها لسؤال سابق.
+        // Exact interval subtraction on the session's Pending interval [deltaMin, deltaMax]:
+        // removes [minRemoved, maxRemoved] without wiping remaining uncertainty to 0 or inflating the upper bound.
+        var deltaMin = Math.Max(0L, (long)session.PendingWeightG - session.PendingWeightUncertaintyG);
+        var deltaMax = (long)session.PendingWeightG + session.PendingWeightUncertaintyG;
+        var minRemoved = isKnownInvoiceExit ? 0L
+            : Math.Max(0L, (long)report.UnconfirmedExitWeightG!.Value - report.ExitWeightUncertaintyG - range.Max);
+        var maxRemoved = Math.Max(0L, (long)report.UnconfirmedExitWeightG!.Value + report.ExitWeightUncertaintyG - range.Min);
+        var nextLow = Math.Max(0L, deltaMin - maxRemoved);
+        var nextHigh = Math.Max(0L, deltaMax - minRemoved);
+        if (nextLow != deltaMin || nextHigh != deltaMax)
+            (session.PendingWeightG, session.PendingWeightUncertaintyG) = CompressInterval(nextLow, nextHigh);
+
+        // الأسئلة اللاحقة كانت تحتوي الرصيد الأقدم؛ نطرح المستهلك الفعلي مع الحفاظ على رتابة الحد الأعلى (لا تضخم للمعلق).
         foreach (var later in reports.Where(item => CartExitQueue.IsOpen(item) && item.Sequence > report.Sequence))
         {
-            later.ExitPendingWeightG -= pendingPart;
-            later.ExitPendingUncertaintyG = later.ExitPendingWeightG == 0 ? 0
-                : Math.Min(1_000_000, later.ExitPendingUncertaintyG + uncertainty);
+            (later.ExitPendingWeightG, later.ExitPendingUncertaintyG) = CartExitQueue.PropagatePendingToLater(
+                later.ExitPendingWeightG, later.ExitPendingUncertaintyG, rawPendingConsumed, uncertainty);
         }
         foreach (var observation in report.Items.Where(item => item.Action == CartItemAction.Exit && item.Effect == CartItemEffect.None))
         {
@@ -129,11 +133,7 @@ public sealed partial class CartMovementService
                 // Only re-center when the absolute scale actually tightens the delta interval
                 // (preserving the nominal delta point estimate when both bounds already match).
                 if (low > deltaMin || high < deltaMax)
-                {
-                    session.PendingWeightG = (int)((low + high + 1) / 2);
-                    session.PendingWeightUncertaintyG = session.PendingWeightG == 0 ? 0
-                        : (int)Math.Min(1_000_000L, Math.Max(session.PendingWeightG - low, high - session.PendingWeightG));
-                }
+                    (session.PendingWeightG, session.PendingWeightUncertaintyG) = CompressInterval(low, high);
             }
             else if (observed > range.Max)
             {
@@ -156,5 +156,32 @@ public sealed partial class CartMovementService
             CancelUnresolved(report, "RESOLVED_BY_EXIT");
             report.ResolvedByMovementId = decision.Id;
         }
+        // If the current movement itself added Pending mass that the interval observer immediately
+        // proved to be 0g (Verified), close it too so no zombie NeedsConfirmation deadlocks checkout.
+        if (decision.Status == CartMovementStatus.NeedsConfirmation && !decision.UnconfirmedExitWeightG.HasValue)
+        {
+            foreach (var item in decision.Items.Where(item => item.Outcome == CartItemOutcome.Unknown))
+            {
+                item.Outcome = CartItemOutcome.Rejected;
+                item.Effect = CartItemEffect.NoChange;
+                item.ReasonCode = "RESOLVED_BY_EXIT";
+            }
+            decision.Status = decision.Items.Any(item => item.Outcome == CartItemOutcome.Accepted)
+                ? CartMovementStatus.Accepted
+                : CartMovementStatus.Cancelled;
+            decision.ReasonCode = "RESOLVED_BY_EXIT";
+        }
+    }
+
+    // Zero-drift symmetric compression of [low, high]: for high >= 2, floor midpoint guarantees
+    // pending + uncertainty == high (zero upward drift) while max(0, pending - uncertainty) <= low.
+    // For [0, 1], returns (1, 1) so non-zero Pending never rounds down to 0 and stabilizes at [0, 2].
+    private static (int PendingWeightG, int PendingUncertaintyG) CompressInterval(long low, long high)
+    {
+        if (high <= 0) return (0, 0);
+        if (low == 0 && high == 1) return (1, 1);
+        var pending = (int)((low + high) / 2);
+        var uncertainty = (int)Math.Min(1_000_000L, high - pending);
+        return (pending, uncertainty);
     }
 }

@@ -526,6 +526,105 @@ public sealed class CartAuditFlowTests : IAsyncLifetime
         Assert.Equal("CUSTOMER_REQUESTED_HELP", requested.Session.StaffRequestReason);
     }
 
+    [Fact]
+    public async Task UnattributedWeightChangeDuringAuditInvalidatesPriorStableWeight()
+    {
+        var audit = await StartAsync();
+        await ReportAsync([Scan("A")], audit: audit);
+        await ReportAsync([], new(0, 100, true), audit: audit);
+
+        // An unattributed physical weight change arrives during the audit after the stable audit weight.
+        var intruder = await ReportAsync([Enter(null)], new(100, 300, true), audit: null);
+        Assert.Equal(300, intruder.Session.BasketWeightG);
+
+        // Commit against the stale 100g audit weight MUST fail with AUDIT_WEIGHT_REQUIRED.
+        var staleCommit = await _adminClient.PostAsJsonAsync(
+            $"/api/v1/sessions/{_session}/audit/commit", await CommandAsync(audit));
+        Assert.Equal(HttpStatusCode.Conflict, staleCommit.StatusCode);
+        Assert.Contains("AUDIT_WEIGHT_REQUIRED", await staleCommit.Content.ReadAsStringAsync());
+
+        // After staff removes the extra item and sends a fresh audit-scoped stable weight (100g), Commit succeeds.
+        await ReportAsync([], new(300, 100, true), audit: audit);
+        var committed = await AdminAsync("commit", audit);
+        Assert.Equal(BasketState.Verified, committed.Session.BasketState);
+        Assert.Equal("A", Assert.Single(committed.Session.Items).Barcode);
+        Assert.True(committed.Session.CanCheckout);
+    }
+
+    [Fact]
+    public async Task AuditScanAcceptsPreviouslyPurchasedBarcodeAfterCatalogBarcodeChanges()
+    {
+        await ReportAsync([Enter("A")], new(0, 100, true));
+
+        // Catalog barcode changes mid-session while the physical item in the basket still prints "A".
+        await _factory.InDatabaseAsync(async db =>
+        {
+            (await db.ProductVariants.SingleAsync(item => item.Barcode == "A")).Barcode = "A-UPDATED";
+            await db.SaveChangesAsync();
+        });
+
+        var audit = await StartAsync();
+        var scan = await ReportAsync([Scan("A")], audit: audit);
+        Assert.Equal("AUDIT_SCAN_RECORDED", Assert.Single(scan.Movement.Items).ReasonCode);
+        await ReportAsync([], new(0, 100, true), audit: audit);
+        var committed = await AdminAsync("commit", audit);
+        Assert.Equal(BasketState.Verified, committed.Session.BasketState);
+        var unit = Assert.Single(committed.Session.Items);
+        Assert.Equal("A", unit.Barcode);
+        Assert.Equal(1000, unit.UnitPriceMinor);
+        Assert.True(committed.Session.CanCheckout);
+    }
+
+    [Fact]
+    public async Task MovementCapturedBetweenAuditFinalWeightAndCommitTriggersStaffReviewInsteadOfBeingDropped()
+    {
+        var audit = await StartAsync();
+        await ReportAsync([Scan("A")], audit: audit);
+        await ReportAsync([], new(0, 100, true), audit: audit);
+
+        // Capture a movement AFTER the final audit weight (100g) but BEFORE admin clicks Commit.
+        await Task.Delay(25);
+        var capturedAfterWeight = DateTime.UtcNow;
+        await Task.Delay(25);
+        await AdminAsync("commit", audit);
+
+        // The Pi delivers that movement after Commit: StartedAtUtc <= CompletedAtUtc AND EndedAtUtc <= CompletedAtUtc,
+        // but EndedAtUtc > LastWeightAtUtc -> MUST trigger NeedsStaff (AUDIT_BOUNDARY_MOVEMENT), NOT silently drop Enter("B")!
+        var delayed = (await MovementAsync([Enter("B")], new(100, 300, true))) with
+        {
+            StartedAtUtc = capturedAfterWeight,
+            EndedAtUtc = capturedAfterWeight.AddMilliseconds(5),
+            AuditId = null
+        };
+        var result = await _cart.InvokeAsync<CartMovementResult>("ReportCartMovement", _session, delayed);
+        Assert.Equal(BasketState.NeedsStaff, result.Session.BasketState);
+        Assert.Equal("AUDIT_BOUNDARY_MOVEMENT", result.Session.StaffRequestReason);
+        Assert.Equal(300, result.Session.BasketWeightG);
+        Assert.False(result.Session.CanCheckout);
+    }
+
+    [Fact]
+    public async Task MovementWithExactFinalWeightTimestampAndChangedWeightTriggersStaffReview()
+    {
+        var audit = await StartAsync();
+        await ReportAsync([Scan("A")], audit: audit);
+        var weightReport = await ReportAsync([], new(0, 100, true), audit: audit);
+        var exactWeightTimestamp = weightReport.Movement.EndedAtUtc;
+        await AdminAsync("commit", audit);
+
+        var sameTickChangedWeight = (await MovementAsync([Enter("B")], new(100, 300, true))) with
+        {
+            StartedAtUtc = exactWeightTimestamp,
+            EndedAtUtc = exactWeightTimestamp,
+            AuditId = null
+        };
+        var result = await _cart.InvokeAsync<CartMovementResult>("ReportCartMovement", _session, sameTickChangedWeight);
+        Assert.Equal(BasketState.NeedsStaff, result.Session.BasketState);
+        Assert.Equal("AUDIT_BOUNDARY_MOVEMENT", result.Session.StaffRequestReason);
+        Assert.Equal(300, result.Session.BasketWeightG);
+        Assert.False(result.Session.CanCheckout);
+    }
+
     private async Task<Guid> StartAsync()
     {
         await _cart.InvokeAsync<CartMovementResult>("RequestStaff", _session, await CommandAsync());

@@ -78,9 +78,9 @@ public class SessionService(
                 ?? throw new NotFoundException("User", request.UserId.Value);
         if (!string.IsNullOrWhiteSpace(request.NfcUid))
         {
-            user = await users.GetByNfcUidAsync(request.NfcUid, ct)
-                ?? throw new NotFoundException($"NFC card '{request.NfcUid}' is not registered to any user.");
-
+            var trimmedNfc = request.NfcUid.Trim();
+            user = await users.GetByNfcUidAsync(trimmedNfc, ct)
+                ?? throw new NotFoundException($"NFC card '{trimmedNfc}' is not registered to any user.");
         }
         if (user is { IsActive: false }) throw new BusinessRuleException("User account is inactive.");
 

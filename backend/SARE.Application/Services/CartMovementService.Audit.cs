@@ -149,13 +149,24 @@ public sealed partial class CartMovementService
         movement.ReasonCode = "REVIEW_TELEMETRY_ONLY";
         var audit = session.BasketState == BasketState.Auditing ? await repository.GetAuditAsync(session.Id, ct) : null;
         movement.AuditId = request.AuditId ?? audit?.Id;
-        if (audit is null && session.BasketState is (BasketState.Verified or BasketState.Pending)
-            && (!session.LastAuditCompletedAtUtc.HasValue || request.EndedAtUtc > session.LastAuditCompletedAtUtc.Value))
+        if (audit is null && session.BasketState is (BasketState.Verified or BasketState.Pending))
         {
-            // التقرير الممتد لما بعد الاعتماد يحتاج مراجعة؛ لا نسقط مشتريات جديدة باعتبارها تسجيلًا قديمًا.
-            session.BasketState = BasketState.NeedsStaff;
-            session.StaffRequestReason = movement.ReasonCode = request.AuditId.HasValue
-                ? "STALE_AUDIT_CONTEXT" : "AUDIT_BOUNDARY_MOVEMENT";
+            // Compare against the last committed audit's actual scale-reading timestamp so any movement
+            // captured in (LastWeightAtUtc, CompletedAtUtc] is never silently dropped as pre-audit telemetry.
+            var verifiedCutoff = session.LastAuditCompletedAtUtc.HasValue
+                ? (await repository.GetLastCompletedAuditWeightAtUtcAsync(session.Id, ct) ?? session.LastAuditCompletedAtUtc.Value)
+                : (DateTime?)null;
+            if (!verifiedCutoff.HasValue
+                || request.EndedAtUtc > verifiedCutoff.Value
+                || (request.EndedAtUtc == verifiedCutoff.Value
+                    && request.Weight is not null
+                    && request.Weight.AfterG != session.BasketWeightG))
+            {
+                // التقرير الممتد لما بعد الاعتماد يحتاج مراجعة؛ لا نسقط مشتريات جديدة باعتبارها تسجيلًا قديمًا.
+                session.BasketState = BasketState.NeedsStaff;
+                session.StaffRequestReason = movement.ReasonCode = request.AuditId.HasValue
+                    ? "STALE_AUDIT_CONTEXT" : "AUDIT_BOUNDARY_MOVEMENT";
+            }
         }
         if (session.BasketState == BasketState.NeedsStaff && request.Weight is not null)
             session.BasketWeightG = request.Weight.AfterG;
@@ -181,6 +192,10 @@ public sealed partial class CartMovementService
                 // Start يفتح المسح مباشرة؛ تفريغ السلة إجراء يقوم به الموظف دون مرحلة تأكيد منفصلة.
                 var catalog = await variants.GetCartVariantsAsync(scans.Select(item => item.DetectedBarcode!).Distinct().ToArray(), ct);
                 var previous = await repository.GetSessionItemsAsync(session.Id, ct);
+                // Preserve old printed barcodes for items already purchased in this session if catalog barcodes changed.
+                foreach (var item in previous.Where(item => item.RemovedAt == null && item.ExpectedWeightG.HasValue))
+                    catalog.TryAdd(item.Barcode, new(item.VariantId, item.Barcode, item.UnitPriceMinor, item.ExpectedWeightG!.Value, false)
+                        { WeightTolerancePercent = item.WeightTolerancePercent });
                 var addedDrafts = 0;
                 foreach (var scan in scans)
                 {
@@ -218,13 +233,25 @@ public sealed partial class CartMovementService
             }
             movement.ReasonCode = "AUDIT_RECORDED";
         }
-        else if (request.Items.Any(item => item.Action == CartItemAction.Scan))
+        else
         {
-            // سكان بلا معرف الجرد قد يكون رسالة تسوق مؤجلة؛ لا نضيفه لأي قائمة.
-            foreach (var scan in movement.Items.Where(item => item.Action == CartItemAction.Scan))
+            // An unattributed physical weight change captured during an active audit invalidates any
+            // earlier stable audit weight so staff cannot commit against a stale scale reading.
+            if (audit is not null && request.Weight is not null
+                && request.EndedAtUtc >= audit.StartedAtUtc
+                && (!audit.LastWeightAtUtc.HasValue || request.EndedAtUtc >= audit.LastWeightAtUtc.Value))
             {
-                scan.Outcome = CartItemOutcome.Rejected;
-                scan.ReasonCode = "STAFF_REVIEW_ACTIVE";
+                session.BasketWeightG = request.Weight.AfterG;
+                audit.LastScanSequence = Math.Max(audit.LastScanSequence, request.Sequence);
+            }
+            if (request.Items.Any(item => item.Action == CartItemAction.Scan))
+            {
+                // سكان بلا معرف الجرد قد يكون رسالة تسوق مؤجلة؛ لا نضيفه لأي قائمة.
+                foreach (var scan in movement.Items.Where(item => item.Action == CartItemAction.Scan))
+                {
+                    scan.Outcome = CartItemOutcome.Rejected;
+                    scan.ReasonCode = "STAFF_REVIEW_ACTIVE";
+                }
             }
         }
         session.LastMovementSequence = request.Sequence;

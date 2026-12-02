@@ -6,6 +6,7 @@ namespace SARE.Application.Common.Interfaces;
 public interface ICartRepository
 {
     Task<Cart?> GetByIdAsync(string cartId, CancellationToken ct = default);
+    Task<string?> GetTokenHashNoTrackingAsync(string cartId, CancellationToken ct = default);
     Task<IReadOnlyList<CartFleetSnapshot>> GetAllFleetSnapshotsAsync(CancellationToken ct = default);
     Task<CartFleetSnapshot?> GetFleetSnapshotByIdAsync(string cartId, CancellationToken ct = default);
     Task AddAsync(Cart cart, CancellationToken ct = default);

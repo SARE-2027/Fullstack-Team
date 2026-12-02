@@ -2,7 +2,7 @@
 
 See [cart-movements.md](cart-movements.md) for the current movement-based contract,
 confirmed basket presence, pending item evidence and scanner/physical reconciliation.
-HTTP individual-session routes require a device token or permitted Admin/Staff JWT.
+All HTTP session routes require a Staff or Admin JWT; cart devices communicate over `/hubs/cart`.
 
 ## Load the initial state
 
@@ -21,7 +21,7 @@ Session metadata, user names, active items, audit drafts, and pending movements 
 EF Core `.AsSplitQuery()` to avoid Cartesian joins without per-session N+1 queries.
 
 `GET /api/v1/sessions/{sessionId}` and `GET /api/v1/carts/{cartId}/session` both require a **Staff or Admin** JWT (`Staff` policy) and return
-the same `CartSummaryResponse` for an individual session. Both HTTP start routes
+the same `CartSummaryResponse` for an individual session. `POST /api/v1/sessions`
 and the hub start/close/join methods also use that session contract. Movement
 acknowledgements keep their operation-result envelope, with the same full DTO
 in `session` when present. Device credentials permit access to that cart only via `/hubs/cart`.
@@ -91,8 +91,8 @@ Names and images still come from the catalog. Full options/other variants are no
 nested into invoice items. `basketPresence`, `removalRequestedAt`, movement counters
 and full pending movement details are included; these fields require the movement migration.
 
-The former `CartSessionResponseDto` and `LegacySessionItemDto` response contracts
-are removed. Clients of `/api/cart` must use string session statuses (`open`,
+The former `CartSessionResponseDto`, `LegacySessionItemDto`, and `/api/cart/*` routes
+are removed. All session clients use string session statuses (`open`,
 `closed`, `abandoned`), `nameAr`/`nameEn` instead of `productName`, and the unified
 fields above. The former per-row `quantity` was always 1 and is no longer sent.
 The existing start request with `cartId` and optional `userId` is retained.
@@ -106,7 +106,8 @@ recalculates the total from active items' stored prices in the database, without
 loading product display data for the calculation.
 
 `version` is the persisted `LastActivityAt` UTC timestamp expressed as ticks in a
-string. This uses the existing timestamp and needs no database migration. Keep
+string (truncated to PostgreSQL microsecond precision and monotonically advanced on
+every session mutation). This uses the existing timestamp and needs no database migration. Keep
 versions per session and compare them with `BigInt` in JavaScript to preserve
 precision. Ignore socket events whose version is older than or equal to the
 stored version; repeated delivery should be safe. An HTTP snapshot can replace
@@ -150,8 +151,8 @@ update. Group names for this routing are internal; clients use the hub methods.
 | Hub `ReportCartMovement` | Entire session after every saved report, including pending evidence. Independent recognized items and the pending mass decision save atomically. |
 | Hub `RemoveSessionItem`, `CancelItemRemoval` | Entire session after a change to removal intent. |
 | Hub `ConfirmExitChoice` / HTTP exit-confirmation | Entire session after the saved customer choice. Exact retries publish nothing again. |
-| Hub RequestStaff / Admin HTTP staff-request | Entire session with NeedsStaff and the saved help request. |
-| Admin HTTP audit/start, remove-item, commit | Entire session with the latest audit draft/state or approved invoice. |
+| Hub RequestStaff / Staff HTTP staff-request | Entire session with NeedsStaff and the saved help request. |
+| Staff HTTP audit/start, remove-item, commit | Entire session with the latest audit draft/state or approved invoice. |
 | Hub `CloseSession` | Entire closed session. |
 
 The application service saves first, reads the committed session, then calls

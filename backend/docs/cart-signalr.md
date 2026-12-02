@@ -18,7 +18,8 @@ The hardware credential belongs to the device, not the customer. Commands rechec
 it and session ownership on every invocation. Start/close/disconnect are separate:
 closing a session keeps the device connected for telemetry and the next shopper.
 A live connection does not prove the displayed session is open; read its status.
-Customer ownership/history is separate work. See [cart registration](cart-registration.md).
+Customer attachment and mobile claim use `AttachCustomer` and `CreateSessionClaimCode`
+below; see [payments.md](payments.md) and [cart registration](cart-registration.md).
 
 ## Device commands
 
@@ -49,7 +50,9 @@ the exact positional order used by the client's `invoke` call.
 RegisterCart is anonymous but works only while an admin has opened registration
 (closed by default, backed by `IDistributedCache`); otherwise it
 fails with REGISTRATION_CLOSED. It does not join the cart. Unprovisioned/invalid credentials cannot read a
-cart's session. Replaced credentials cannot continue issuing commands.
+cart's session. Rotating a cart's hardware token immediately evicts active SignalR
+connections from the cart's broadcast groups (`cart_{cartId}` and `session_cart_{cartId}`)
+and blocks further commands with `INVALID_CART_TOKEN`.
 
 ## Staff/Admin dashboard subscriptions
 

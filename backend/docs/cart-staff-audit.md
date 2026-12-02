@@ -101,7 +101,11 @@ can impersonate a staff member. Device-only callers cannot start/approve a recou
    A weight-only report has `items: []`, the active `auditId` and a stable Weight object.
    Its capture timestamp must follow counted scans. Rejected scans (such as
    `UNKNOWN_BARCODE`) add no draft item and do not invalidate an already captured
-   stable weight. The administrator decides when to commit once a stable weight follows the last counted scan/correction.
+   stable weight. Conversely, an unattributed physical weight change captured during
+   the audit after the last stable weight invalidates it so Commit requires a fresh
+   audit-scoped stable weight reading. Previously purchased barcodes whose catalog
+   barcode changed mid-session remain scannable during recount using their saved
+   session snapshots. The administrator decides when to commit once a stable weight follows the last counted scan/correction.
 7. Employee confirms the physical contents to the administrator. Administrator reviews
    and commits. Matching weight is an additional check, not proof of product identity.
 
@@ -118,11 +122,13 @@ await connection.invoke("ReportCartMovement", session.sessionId, {
 Start immediately enables audit scans. Scans without the current audit ID
 are not counted during review. Keep capture timestamps in UTC, synchronize the Pi
 clock, and preserve timestamps/IDs when retrying. Do not retimestamp queued reports.
-After commit, reports wholly captured before the last audit completion are retained
-as non-financial evidence; they cannot become ordinary purchases. New shopping reports
-use no audit ID and are captured after approval. A report starting during the audit
-and ending after approval cannot be safely split: the server requests staff review
-with `AUDIT_BOUNDARY_MOVEMENT` rather than silently ignoring new physical changes.
+After commit, reports wholly captured at or before the committed audit's final
+stable weight (`lastWeightAtUtc`) are retained as non-financial evidence; they cannot
+become ordinary purchases. New shopping reports use no audit ID and are captured after
+approval. Any delayed report ending after that verified weight reading — including one
+captured in the window between the final audit weight and approval, or spanning approval —
+cannot be safely discarded: the server requests staff review with
+`AUDIT_BOUNDARY_MOVEMENT` rather than silently ignoring new physical changes.
 Reports using an expired/unknown audit ID and ending after approval likewise request
 staff review with `STALE_AUDIT_CONTEXT`. Checkout remains blocked in both cases.
 Refresh the device's mode from the latest session and retain capture metadata on retries.

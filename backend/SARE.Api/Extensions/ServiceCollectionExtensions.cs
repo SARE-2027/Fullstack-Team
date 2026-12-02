@@ -36,6 +36,7 @@ public static class ServiceCollectionExtensions
 
         services.AddHttpContextAccessor();
         services.AddScoped<ICurrentUserService, CurrentUserService>();
+        services.AddSingleton<CartConnectionRegistry>();
         services.AddScoped<CartNotificationService>();
         services.AddScoped<ICartNotificationService>(sp => sp.GetRequiredService<CartNotificationService>());
         services.AddScoped<IPaymentNotificationService>(sp => sp.GetRequiredService<CartNotificationService>());

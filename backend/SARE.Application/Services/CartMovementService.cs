@@ -138,10 +138,11 @@ public sealed partial class CartMovementService(
             PendingWeightBeforeG = session.PendingWeightG
         };
         var selectedRange = CartWeightPolicy.Sum(selected.Select(CartMovementProcessor.UnitRange));
-        var possibleExit = selectedRange + new CartWeightRange(0, report.ExitPendingWeightG > 0
+        var hasPending = report.ExitPendingWeightG > 0 || report.ExitPendingUncertaintyG > 0;
+        var possibleExit = selectedRange + new CartWeightRange(0, hasPending
             ? (long)report.ExitPendingWeightG + report.ExitPendingUncertaintyG : 0);
         if (request.NeedsStaff
-            || (selected.Count == 0 && report.ExitPendingWeightG == 0)
+            || (selected.Count == 0 && !hasPending)
             || !CartExitQueue.SelectionMatchesIdentification(selected, report)
             || !CartExitQueue.SelectionLeavesLaterEvidence(invoice, report, selected, unresolved)
             || !possibleExit.Expand(report.ExitWeightUncertaintyG)
