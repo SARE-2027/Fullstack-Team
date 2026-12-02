@@ -187,6 +187,19 @@ public class SessionRepository(AppDbContext db, TimeProvider? timeProvider = nul
             .SumAsync(item => (int?)item.UnitPriceMinor, ct) ?? 0;
     }
 
+    public async Task<IReadOnlyList<(int? ExpectedWeightG, decimal WeightTolerancePercent)>> GetInsideWeightSnapshotsAsync(
+        Guid sessionId, CancellationToken ct = default)
+    {
+        var items = await db.SessionItems.AsNoTracking()
+            .Where(item => item.SessionId == sessionId
+                && item.RemovedAt == null
+                && item.BasketPresence == BasketPresence.Inside)
+            .Select(item => new { item.ExpectedWeightG, item.WeightTolerancePercent })
+            .ToListAsync(ct);
+
+        return items.Select(item => (item.ExpectedWeightG, item.WeightTolerancePercent)).ToList();
+    }
+
     public async Task<bool> HasPendingChangesAsync(Guid sessionId, CancellationToken ct = default) =>
         await db.Sessions.AnyAsync(session => session.Id == sessionId
             && (session.BasketState != BasketState.Verified || session.PendingWeightG != 0), ct)

@@ -44,6 +44,8 @@ public sealed class CartMovementRepository(AppDbContext db) : ICartMovementRepos
         {
             db.ChangeTracker.Clear();
             if (await db.CartEventReceipts.AnyAsync(x => x.Id == receipt.Id, ct)) return false;
+            if (await db.CartMovements.AnyAsync(x => x.Id == movement.Id, ct))
+                throw new ConflictException("Movement already recorded; retry its original eventId.", "MOVEMENT_ALREADY_RECORDED");
             if (exception is DbUpdateConcurrencyException || await db.CartEventReceipts.AnyAsync(
                 x => x.SessionId == receipt.SessionId && x.Sequence == receipt.Sequence, ct))
                 throw new ConflictException("Session changed concurrently. Rejoin and retry the same eventId.");

@@ -156,10 +156,13 @@ public class SessionService(
             throw new ConflictException("Resolve pending movements and removal requests before closing.", "PENDING_CHANGES");
         if (session.LastMovementSequence > 0 && session.BasketWeightG.HasValue)
         {
-            var snapshot = await GetSessionSummaryAsync(sessionId, ct);
-            var range = CartWeightPolicy.Sum(snapshot.Items.Where(item => item.BasketPresence == BasketPresence.Inside)
+            var insideWeights = await sessions.GetInsideWeightSnapshotsAsync(sessionId, ct);
+            if (insideWeights.Any(item => !item.ExpectedWeightG.HasValue))
+                throw new ConflictException("Basket weight is not reconciled.", "BASKET_WEIGHT_MISMATCH");
+
+            var range = CartWeightPolicy.Sum(insideWeights
                 .Select(item => CartWeightRange.For(item.ExpectedWeightG, item.WeightTolerancePercent)));
-            if (!snapshot.ExpectedBasketWeightG.HasValue || !range.Contains(session.BasketWeightG.Value))
+            if (!range.Contains(session.BasketWeightG.Value))
                 throw new ConflictException("Basket weight is not reconciled.", "BASKET_WEIGHT_MISMATCH");
         }
 
@@ -185,20 +188,23 @@ public class SessionService(
         // إعادة احتساب إجمالي الفاتورة المالي الفعلي من واقع أصناف السلة النشطة لضمان النزاهة المالية
         session.TotalMinor = await sessions.GetActiveItemsTotalAsync(sessionId, ct);
 
-        // بعد انتهاء جلسة المتسوق بنجاح: إذا كانت البطارية منخفضة جداً، تُعطل العربة الآن لمنع أي متسوق تالٍ من أخذها
+        // After the shopper's session ends, disable the cart only when its battery is critically low.
         var cart = await carts.GetByIdAsync(session.CartId, ct);
-        if (cart is not null && cart.BatteryPct.HasValue && cart.BatteryPct.Value <= CartFleetRules.LowBatteryThresholdPct)
+        var shouldDisableCart = cart is not null
+            && cart.Status != CartStatus.Disabled
+            && cart.BatteryPct is <= CartFleetRules.LowBatteryThresholdPct;
+        if (shouldDisableCart)
         {
-            cart.Status = CartStatus.Disabled;
+            cart!.Status = CartStatus.Disabled;
         }
 
         PaymentTransaction? cancelledPayment = null;
         await uow.ExecuteTransactionAsync(async () =>
         {
             await sessions.UpdateAsync(session, ct);
-            if (cart is not null)
+            if (shouldDisableCart)
             {
-                await carts.UpdateAsync(cart, ct);
+                await carts.UpdateAsync(cart!, ct);
             }
             if (payments is not null)
             {

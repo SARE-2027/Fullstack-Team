@@ -21,7 +21,9 @@ public sealed partial class CartMovementService
 
         session.BasketState = BasketState.NeedsStaff;
         session.StaffRequestedAt ??= UtcNow();
-        session.StaffRequestReason = request.Reason ?? "CUSTOMER_REQUESTED_HELP";
+        session.StaffRequestReason = string.IsNullOrWhiteSpace(request.Reason)
+            ? "CUSTOMER_REQUESTED_HELP"
+            : request.Reason.Trim();
         var decision = AuditDecision(session, request, "STAFF_REQUESTED");
         return await SaveAndPublishAsync(session, decision,
             Receipt(sessionId, decision.Id, request.EventId, request.Sequence, request.DeviceBootId, hash), [], ct);
@@ -35,7 +37,7 @@ public sealed partial class CartMovementService
         if (adminUserId == Guid.Empty)
             throw new UnauthorizedException("An identifiable user is required to record the audit actor.");
         if (!Enum.IsDefined(action))
-            throw new ConflictException("A valid audit action is required.", "VALIDATION_FAILED");
+            throw new BusinessRuleException("A valid audit action is required.", "VALIDATION_FAILED");
         // هوية الأدمن مأخوذة من JWT في الـAPI، وليست قيمة يرسلها صاحب العربية.
         var hash = Hash(new { Action = action, AdminUserId = adminUserId, Request = request });
         var receipt = await repository.GetReceiptAsync(request.EventId, ct);
@@ -179,6 +181,7 @@ public sealed partial class CartMovementService
                 // Start يفتح المسح مباشرة؛ تفريغ السلة إجراء يقوم به الموظف دون مرحلة تأكيد منفصلة.
                 var catalog = await variants.GetCartVariantsAsync(scans.Select(item => item.DetectedBarcode!).Distinct().ToArray(), ct);
                 var previous = await repository.GetSessionItemsAsync(session.Id, ct);
+                var addedDrafts = 0;
                 foreach (var scan in scans)
                 {
                     if (!catalog.TryGetValue(scan.DetectedBarcode!, out var variant))
@@ -203,13 +206,15 @@ public sealed partial class CartMovementService
                         ScannedAtUtc = request.EndedAtUtc
                     };
                     audit.Items.Add(draft);
+                    addedDrafts++;
                     scan.VariantId = draft.VariantId;
                     scan.ExpectedWeightG = draft.ExpectedWeightG;
                     scan.WeightTolerancePercent = draft.WeightTolerancePercent;
                     scan.UnitPriceMinor = draft.UnitPriceMinor;
                     scan.ReasonCode = "AUDIT_SCAN_RECORDED";
                 }
-                audit.LastScanSequence = request.Sequence;
+                if (addedDrafts > 0)
+                    audit.LastScanSequence = request.Sequence;
             }
             movement.ReasonCode = "AUDIT_RECORDED";
         }
@@ -248,7 +253,7 @@ public sealed partial class CartMovementService
         if (request.EventId == Guid.Empty || request.MovementId == Guid.Empty || request.DeviceBootId == Guid.Empty
             || request.Sequence is < 1 or >= int.MaxValue || string.IsNullOrWhiteSpace(request.ExpectedVersion)
             || request.Reason?.Length > 200)
-            throw new ConflictException("Valid command metadata and current session version are required.", "VALIDATION_FAILED");
+            throw new BusinessRuleException("Valid command metadata and current session version are required.", "VALIDATION_FAILED");
     }
 
     private CartMovement AuditDecision(Session session, CartAuditCommand request, string reason)

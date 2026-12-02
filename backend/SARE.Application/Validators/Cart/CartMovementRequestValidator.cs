@@ -6,8 +6,9 @@ namespace SARE.Application.Validators.Cart;
 
 public sealed class CartMovementRequestValidator : AbstractValidator<CartMovementRequest>
 {
-    public CartMovementRequestValidator()
+    public CartMovementRequestValidator(TimeProvider? timeProvider = null)
     {
+        var clock = timeProvider ?? TimeProvider.System;
         RuleFor(x => x.EventId).NotEmpty();
         RuleFor(x => x.MovementId).NotEmpty();
         RuleFor(x => x.DeviceBootId).NotEmpty();
@@ -16,7 +17,8 @@ public sealed class CartMovementRequestValidator : AbstractValidator<CartMovemen
         RuleFor(x => x.IsComplete).Equal(true).WithMessage("Send one finished movement after collecting its evidence.");
         RuleFor(x => x.StartedAtUtc).Must(x => x != default && x.Kind == DateTimeKind.Utc);
         RuleFor(x => x.EndedAtUtc).Must(x => x.Kind == DateTimeKind.Utc)
-            .GreaterThanOrEqualTo(x => x.StartedAtUtc).Must(x => x <= DateTime.UtcNow.AddMinutes(1));
+            .GreaterThanOrEqualTo(x => x.StartedAtUtc)
+            .Must(x => x <= clock.GetUtcNow().UtcDateTime.AddMinutes(1));
         RuleFor(x => x.ModelVersion).MaximumLength(50);
         RuleFor(x => x.Items).NotNull().Must(x => x is null || x.Count <= 100);
         RuleFor(x => x).Must(x => x.Items is null || x.Items.Count > 0 || x.Weight is not null)

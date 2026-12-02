@@ -6,8 +6,12 @@ using Microsoft.AspNetCore.Http.Connections;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.AspNetCore.SignalR.Client;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using SARE.Application.Common.Exceptions;
+using SARE.Application.Common.Interfaces;
 using SARE.Application.Common.Security;
 using SARE.Application.DTOs.Cart;
+using SARE.Application.Validators.Cart;
 using SARE.Domain.Cart;
 using SARE.Domain.Catalog;
 using SARE.Domain.Enums;
@@ -604,6 +608,130 @@ public sealed class CartMovementProcessingTests : IAsyncLifetime
         Assert.Equal(HttpStatusCode.NotFound, (await client.PostAsJsonAsync($"/api/cart/{_sessionId}/items", new { barcode = "A", measuredWeightG = 50 })).StatusCode);
         await Assert.ThrowsAsync<HubException>(() => _cart.InvokeAsync("ProcessItemDetection", _sessionId, new { eventId = Guid.NewGuid(), barcode = "A", measuredWeightG = 50 }));
         await _factory.InDatabaseAsync(async db => Assert.Empty(await db.SessionItems.ToListAsync()));
+    }
+
+    [Fact]
+    public async Task WeakEnterCandidateIsRescuedInNetZeroSwapWithKnownExit()
+    {
+        await SendAsync([Enter("A")], new(0, 50, true));
+
+        // Net scale delta is 0g (Exit A 50g + weak Enter C 50g), but the unexplained residual after Exit A is +50g.
+        var swap = await SendAsync([Exit("A"), Enter("C") with { Confidence = 0.50f }], new(50, 50, true));
+        Assert.Equal(BasketState.Verified, swap.Session.BasketState);
+        Assert.Equal("C", Assert.Single(swap.Session.Items).Barcode);
+        Assert.Equal(200, swap.Session.TotalMinor);
+        var weakEnter = swap.Movement.Items.Single(item => item.Action == "Enter");
+        Assert.Equal("Accepted", weakEnter.Outcome);
+        Assert.Equal("WEIGHT_SUPPORTED", weakEnter.ReasonCode);
+        Assert.Equal(0.50f, weakEnter.Confidence);
+    }
+
+    [Fact]
+    public async Task LowConfidenceExitNeverAutoTrustsWeakBarcodeWhenEqualWeightItemsExistOrBarcodeIsWrong()
+    {
+        // Case 1: Both A (50g) and C (50g) are inside; weak Exit A (0.30) must ask shopper instead of trusting 0.30.
+        await SendAsync([Enter("A"), Enter("C")], new(0, 100, true));
+        var ambiguous = await SendAsync([Exit("A") with { Confidence = 0.30f }], new(100, 50, true));
+        Assert.Equal(BasketState.Pending, ambiguous.Session.BasketState);
+        Assert.Equal(2, ambiguous.Session.ExitChoices.Count);
+        Assert.Equal("LOW_CONFIDENCE", Assert.Single(ambiguous.Movement.Items).ReasonCode);
+
+        // Answer ambiguous exit with C so only A (50g) remains inside.
+        var cId = ambiguous.Session.Items.Single(item => item.Barcode == "C").Id;
+        var snap = await SnapshotAsync();
+        await _cart.InvokeAsync<CartMovementResult>("ConfirmExitChoice", _sessionId,
+            new ConfirmExitChoiceRequest(Guid.NewGuid(), Guid.NewGuid(), ++_sequence, _boot,
+                ambiguous.Movement.MovementId, snap.Version, [cId]));
+
+        // Case 2: Only A (50g) is inside; camera misclassifies exit as C (50g) with 0.30 confidence -> resolves A uniquely!
+        var unique = await SendAsync([Exit("C") with { Confidence = 0.30f }], new(50, 0, true));
+        Assert.Equal(BasketState.Verified, unique.Session.BasketState);
+        Assert.Empty(unique.Session.Items);
+        Assert.Equal(0, unique.Session.TotalMinor);
+        Assert.True(unique.Session.CanCheckout);
+    }
+
+    [Fact]
+    public async Task KnownEnterWithZeroScaleDeltaOnEmptyScaleRequestsStaffInsteadOfInventingExit()
+    {
+        // A (50g) and C (50g) enter, then two blind exits empty the scale to 0g while exit questions remain open.
+        await SendAsync([Enter("A"), Enter("C")], new(0, 100, true));
+        await SendAsync([Exit(null!)], new(100, 50, true));
+        await SendAsync([Exit(null!)], new(50, 0, true));
+
+        // A phantom Enter B (100g) on an already-empty scale (Before=0, After=0) must trigger NeedsStaff, never invent a 100g exit.
+        var bogus = await SendAsync([Enter("B")], new(0, 0, true));
+        Assert.Equal(BasketState.NeedsStaff, bogus.Session.BasketState);
+        Assert.Equal("MOVEMENT_WEIGHT_MISMATCH", bogus.Movement.ReasonCode);
+        Assert.False(bogus.Session.CanCheckout);
+    }
+
+    [Fact]
+    public async Task InvalidExplicitExitTargetRequestsStaffImmediatelyEvenWhileExitQuestionIsOpen()
+    {
+        await SendAsync([Enter("A"), Enter("C")], new(0, 100, true));
+        await SendAsync([Exit(null!)], new(100, 50, true));
+
+        // Explicit TargetSessionItemId that does not exist in session must fail immediately even with an open exit question.
+        var badTarget = await SendAsync([Exit("A") with { SessionItemId = Guid.NewGuid() }], new(50, 0, true));
+        Assert.Equal(BasketState.NeedsStaff, badTarget.Session.BasketState);
+        Assert.Equal("ITEM_NOT_IN_SESSION", badTarget.Movement.ReasonCode);
+        Assert.False(badTarget.Session.CanCheckout);
+    }
+
+    [Fact]
+    public void CartMovementRequestValidatorRespectsInjectedTimeProvider()
+    {
+        var frozen = new DateTimeOffset(2025, 1, 1, 12, 0, 0, TimeSpan.Zero);
+        var validator = new CartMovementRequestValidator(new FrozenTimeProvider(frozen));
+        var start = frozen.UtcDateTime;
+
+        var withinSkew = new CartMovementRequest(Guid.NewGuid(), Guid.NewGuid(), 1, _boot,
+            start, start.AddSeconds(30), [Scan("A")]);
+        Assert.True(validator.Validate(withinSkew).IsValid);
+
+        var futureBeyondSkew = withinSkew with { EndedAtUtc = start.AddMinutes(2) };
+        Assert.False(validator.Validate(futureBeyondSkew).IsValid);
+    }
+
+    [Fact]
+    public async Task RepositorySaveMapsDuplicateMovementIdConstraintToMovementAlreadyRecorded()
+    {
+        var first = await SendAsync([Scan("A")]);
+
+        using var scope = _factory.Services.CreateScope();
+        var repo = scope.ServiceProvider.GetRequiredService<ICartMovementRepository>();
+        var sessions = scope.ServiceProvider.GetRequiredService<ISessionRepository>();
+        var session = (await sessions.GetByIdAsync(_sessionId, CancellationToken.None))!;
+        var now = DateTime.UtcNow;
+        var duplicate = new CartMovement
+        {
+            Id = first.Movement.MovementId,
+            SessionId = _sessionId,
+            Sequence = first.NextSequence,
+            DeviceBootId = _boot,
+            StartedAtUtc = now,
+            EndedAtUtc = now,
+            Status = CartMovementStatus.Accepted
+        };
+        var receipt = new CartEventReceipt
+        {
+            Id = Guid.NewGuid(),
+            SessionId = _sessionId,
+            MovementId = duplicate.Id,
+            Sequence = duplicate.Sequence,
+            DeviceBootId = _boot,
+            PayloadHash = "hash"
+        };
+
+        var ex = await Assert.ThrowsAsync<ConflictException>(() =>
+            repo.TrySaveAsync(session, duplicate, receipt, [], CancellationToken.None));
+        Assert.Equal("MOVEMENT_ALREADY_RECORDED", ex.ErrorCode);
+    }
+
+    private sealed class FrozenTimeProvider(DateTimeOffset utcNow) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => utcNow;
     }
     private CartMovementRequest Request(IReadOnlyList<CartMovementItemRequest> items, BasketWeightDto? weight = null)
     { var now = DateTime.UtcNow; return new(Guid.NewGuid(), Guid.NewGuid(), ++_sequence, _boot, now, now, items, weight); }

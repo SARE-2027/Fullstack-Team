@@ -1145,6 +1145,92 @@ public sealed class CartPendingFlowTests : IAsyncLifetime
         Assert.False(underweightSummary.CanCheckout);
     }
 
+    [Fact]
+    public async Task KnownUnbilledExitWithExtraUnexplainedMassAsksShopperInsteadOfAutoConsumingPending()
+    {
+        // Basket: A (100g) + Pending (200g) -> scale = 300g.
+        var entered = await ReportAsync([Enter("A")], new(0, 100, true));
+        var aId = Assert.Single(entered.Session.Items).Id;
+        await ReportAsync([Enter(null)], new(100, 300, true));
+
+        // Unbilled D (100g, not in invoice) + unseen A (100g) exit together (drop = 200g); camera only sees D.
+        // Because D's 100g weight does NOT explain the full 200g drop, the server MUST ask the shopper ([] vs [A]).
+        var combinedExit = await ReportAsync([Exit("D")], new(300, 100, true));
+        Assert.Equal(BasketState.Pending, combinedExit.Session.BasketState);
+        Assert.Equal(combinedExit.Movement.MovementId, combinedExit.Session.CurrentExitMovementId);
+        Assert.Equal(2, combinedExit.Session.ExitChoices.Count);
+        Assert.Contains(combinedExit.Session.ExitChoices, choice => choice.SessionItemIds.Count == 0 && choice.PendingWeightG == 200);
+        Assert.Contains(combinedExit.Session.ExitChoices, choice => choice.SessionItemIds.SequenceEqual([aId]) && choice.PendingWeightG == 100);
+
+        // Confirming [A] deducts A + 100g Pending (leaving 100g Pending on scale).
+        var confirmed = await _cart.InvokeAsync<CartMovementResult>("ConfirmExitChoice", _session,
+            await ChoiceAsync(combinedExit.Movement.MovementId, [aId]));
+        Assert.Empty(confirmed.Session.Items);
+        Assert.Equal(100, confirmed.Session.PendingWeightG);
+
+        // Now when unbilled D (100g) leaves ALONE (drop = 100g matches D's weight range), it still auto-consumes Pending cleanly.
+        var soloUnbilled = await ReportAsync([Exit("D")], new(100, 0, true));
+        Assert.Equal(0, soloUnbilled.Session.PendingWeightG);
+        Assert.Equal(BasketState.Verified, soloUnbilled.Session.BasketState);
+        Assert.True(soloUnbilled.Session.CanCheckout);
+    }
+
+    [Fact]
+    public async Task PartialGreedyReservationDoesNotRejectValidQueuedMultiItemIdentifiedExit()
+    {
+        // Basket: E (60g), A (100g), B (200g) + Pending (160g) -> scale = 520g.
+        await ReportAsync([Enter("E"), Enter("A"), Enter("B")], new(0, 360, true));
+        await ReportAsync([Enter(null)], new(360, 520, true));
+
+        // Q0: blind 60g exit (opens question: [] vs [E]).
+        var q0 = await ReportAsync([Exit(null)], new(520, 460, true));
+        Assert.Equal(q0.Movement.MovementId, q0.Session.CurrentExitMovementId);
+
+        // R1 (queued): identified Exit A (100g) + Exit B (200g) -> drop 300g.
+        await ReportAsync([Exit("A"), Exit("B")], new(460, 160, true));
+
+        // L1 (queued): identified unbilled Exit D (100g, not in invoice) -> drop 100g.
+        await ReportAsync([Exit("D")], new(160, 60, true));
+
+        // Shopper answers Q0 with [] (Pending drops 160g -> 100g).
+        // R1 ([A, B], PendingPart = 0) and L1 (unbilled D = 100g Pending) MUST cascade cleanly to Verified (not NeedsStaff).
+        var settled = await _cart.InvokeAsync<CartMovementResult>("ConfirmExitChoice", _session,
+            await ChoiceAsync(q0.Movement.MovementId, []));
+        Assert.Equal(BasketState.Verified, settled.Session.BasketState);
+        Assert.Equal(0, settled.Session.PendingWeightG);
+        Assert.Equal("E", Assert.Single(settled.Session.Items).Barcode);
+        Assert.True(settled.Session.CanCheckout);
+    }
+
+    [Fact]
+    public async Task ConfirmExitChoiceRejectsEmptySelectionWhenExitHadZeroPendingDespiteUncertainty()
+    {
+        await _factory.InDatabaseAsync(async db =>
+        {
+            (await db.Products.SingleAsync()).WeightTolerancePercent = 3m;
+            (await db.ProductVariants.SingleAsync(item => item.Barcode == "E")).WeightG = 20;
+            (await db.ProductVariants.SingleAsync(item => item.Barcode == "A")).WeightG = 20;
+            await db.SaveChangesAsync();
+        });
+
+        // Basket: MILK (1000g +- 30g) + E (20g) + A (20g) -> scale = 1040g, Pending = 0.
+        await ReportAsync([Enter("MILK"), Enter("E"), Enter("A")], new(0, 1040, true));
+
+        // Exit MILK + blind Exit(null) (20g): UnconfirmedExitWeightG = 20, ExitWeightUncertaintyG = 30, ExitPendingWeightG = 0.
+        // Valid non-empty choices within 20 +- 30 are [E], [A], and [E, A] (never []).
+        var exit = await ReportAsync([Exit("MILK"), Exit(null)], new(1040, 20, true));
+        Assert.Equal(BasketState.Pending, exit.Session.BasketState);
+        Assert.Equal(3, exit.Session.ExitChoices.Count);
+        Assert.DoesNotContain(exit.Session.ExitChoices, choice => choice.SessionItemIds.Count == 0);
+
+        // Manually submitting [] despite ExitPendingWeightG == 0 MUST freeze into NeedsStaff (never settle via +-30g uncertainty).
+        var result = await _cart.InvokeAsync<CartMovementResult>("ConfirmExitChoice", _session,
+            await ChoiceAsync(exit.Movement.MovementId, []));
+        Assert.Equal(BasketState.NeedsStaff, result.Session.BasketState);
+        Assert.Equal("EXIT_CHOICE_WEIGHT_MISMATCH", result.Movement.ReasonCode);
+        Assert.False(result.Session.CanCheckout);
+    }
+
     private async Task<CartMovementRequest> RequestAsync(IReadOnlyList<CartMovementItemRequest> items, BasketWeightDto? weight = null)
     {
         var state = await SnapshotAsync();

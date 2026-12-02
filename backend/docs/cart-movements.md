@@ -46,7 +46,7 @@ Enter=1, Exit=2, CancelScan=3. Source/identity/confidence decisions belong to ea
 | --- | --- |
 | Scan | A new billed Unconfirmed unit, held outside expected basket mass. |
 | High-confidence Enter | Accept the available variant independently (default threshold 0.90). |
-| One low-confidence candidate | Compare its signed catalog/snapshot weight with the residual after known physical items. Record WEIGHT_SUPPORTED if it agrees; retain the original confidence. |
+| One low-confidence Enter candidate | Compare its catalog/snapshot weight with the unexplained residual after known physical items (including net-zero swaps such as a known Exit paired with a weak Enter). Record WEIGHT_SUPPORTED if the residual is non-zero and agrees; retain the original confidence. Low-confidence Exits are never promoted here — they stay unidentified so the exit queue resolves unique weight matches or asks the shopper when items share weights. |
 | Missing barcode, missing confidence, unknown barcode or unsupported weak candidate | Keep it unidentified. No SKU or quantity is invented from mass. |
 
 Scanner observations contribute **zero** to the expected physical delta. Their later
@@ -93,9 +93,13 @@ counts invoice units only, not the unknown physical pieces inside Pending.
 A negative residual after accounting for known crossings is a blind exit, even
 when the whole movement gained weight or stayed unchanged. For example, a known
 200g entry with a net gain of 100g leaves a 100g exit to resolve against the previous
-basket contents. It follows the same exit queue and choice rules. A new entry into
-an empty basket with no weight increase still requires review; the server does not
-invent a matching unseen exit to accept it.
+basket contents. It follows the same exit queue and choice rules. However, the server
+only infers a blind exit when the scale physically held enough mass before the
+movement (`beforeG > 0` and the inferred exit mass does not exceed `beforeG` plus
+known movement uncertainty). A new entry into an empty scale (`beforeG == 0`) with
+no weight increase — even when an earlier exit question is open — still requires
+staff review (`MOVEMENT_WEIGHT_MISMATCH`); the server does not invent an impossible
+unseen exit to accept it.
 
 There is no customer clarification scan command. Administrator recount has a separate
 draft and active audit ID; see [staff recount](cart-staff-audit.md).
@@ -115,7 +119,7 @@ Once NeedsStaff is saved, subsequent scans and camera reports cannot change bill
 | --- | --- |
 | No Pending, identified exit | Remove a matching Inside invoice unit, using explicit ID/unique scoped track or the oldest matching purchase (removal intent first). |
 | No Pending, blind exit | Search invoice combinations. One financially distinct solution is automatic only after a complete search. Several solutions are shown to the shopper. |
-| Pending, recognized SKU absent from Inside invoice | Consume its observed exit mass from Pending if the balance covers it; no invoice deduction. |
+| Pending, recognized SKU absent from Inside invoice | Auto-consume its observed exit mass from Pending only when both Pending covers the drop and the recognized SKU's weight range explains the full exit drop; if extra unexplained exit mass also left (for example, an unbilled item left together with an unseen billed item), fall back to asking the shopper. |
 | Pending, known exit matches an invoice unit and exceeds the available Pending including uncertainty | Remove the matching invoice unit automatically when it is the unique complete interpretation and reaches the queue head. The matching known exit does not consume Pending. |
 | Pending, recognized SKU present and Pending can explain its exit | Ask whether matching invoice units or unbilled contents left. Other SKUs are not alternatives merely because their weights agree. |
 | Pending, blind exit no greater than the available Pending including uncertainty | Search invoice-plus-Pending combinations. If a complete search finds no possible invoice contribution, consume Pending only; otherwise offer Pending-only and compatible invoice/mixed choices. |
@@ -165,7 +169,12 @@ The server validates:
 
 `pendingPart = recordedExitMass - selectedInvoiceSnapshotMass`
 
-The result must lie in `0..Pending available at that exit ± effective tolerance`. Selected units
+The result must lie in `0..Pending available at that exit ± effective tolerance`.
+Submitting an empty selection (`sessionItemIds: []`) when that exit had zero available
+Pending (`exitPendingWeightG == 0`) is always rejected as `EXIT_CHOICE_WEIGHT_MISMATCH`
+(even if the exit mass lies inside measurement uncertainty), freezing into `NeedsStaff`.
+Invalid command metadata or duplicate item IDs fail immediately with HTTP `400`
+(`VALIDATION_FAILED`). Selected units
 are removed once, and pendingPart is deducted from Pending. This is a recorded human
 assertion, not independent physical proof. An inconsistent answer or needsStaff=true
 records NeedsStaff without changing the invoice. A stale Version is rejected.
@@ -182,7 +191,9 @@ and point to the decision through resolvedByMovementId.
 Known entries, unknown entries, scans, scan cancellations and further exits continue
 while an exit question waits. The device sends the same movement packet shape.
 Once a question exists, later exits join its queue, including identified exits;
-their financial deduction waits for earlier questions. A waiting question alone
+their financial deduction waits for earlier questions (though an explicit
+`sessionItemId` target that does not match a current Inside unit still triggers
+`ITEM_NOT_IN_SESSION` immediately). A waiting question alone
 does not request staff or put the cart in recount mode.
 
 - `pendingMovements` retains queued reports, ordered by Sequence, as well as ordinary

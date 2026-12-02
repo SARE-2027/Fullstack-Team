@@ -79,9 +79,10 @@ public static class CartExitQueue
             && item.ReasonCode is null or "WEIGHT_SUPPORTED" or "INVOICE_OR_PENDING").ToList();
 
     public static bool SelectionLeavesLaterEvidence(IEnumerable<SessionItem> invoice, CartMovement report,
-        IReadOnlyList<SessionItem> selected, IEnumerable<CartMovement> queue)
+        IReadOnlyList<SessionItem> selected, IEnumerable<CartMovement> queue,
+        bool checkPendingDepletion = true)
     {
-        var pendingPart = PendingPart(selected, report);
+        var pendingPart = checkPendingDepletion ? PendingPart(selected, report) : 0;
         var remaining = invoice.Where(item => item.RemovedAt == null && item.BasketPresence == BasketPresence.Inside
             && !selected.Any(unit => unit.Id == item.Id)).ToList();
         var requiredCounts = new Dictionary<string, int>(StringComparer.Ordinal);
@@ -115,12 +116,14 @@ public static class CartExitQueue
         var pending = report.ExitPendingWeightG;
         var required = new List<Guid>();
 
-        // نختار وحدة الفاتورة بترتيب الشراء إذا كان المعلق لا يستطيع تفسير خروجها.
+        // Reserve invoice units greedily in purchase order without running non-monotonic Pending depletion
+        // on partial selections (full Pending depletion lookahead runs once the complete selection is formed).
         foreach (var observation in identified.OrderByDescending(item => item.TargetSessionItemId.HasValue))
         {
             var candidates = eligible.Where(item => item.Barcode == observation.DetectedBarcode && !required.Contains(item.Id))
                 .Where(item => SelectionLeavesLaterEvidence(all, report,
-                    eligible.Where(unit => required.Contains(unit.Id)).Append(item).ToList(), queue)).ToList();
+                    eligible.Where(unit => required.Contains(unit.Id)).Append(item).ToList(),
+                    queue, checkPendingDepletion: false)).ToList();
             // أزرار الإزالة التي ضغطت لاحقًا لا تغير ترتيب أسعار خروج مسجل بالفعل.
             var unit = CartMovementProcessor.ChooseExit(observation, report, candidates, preferRemovalIntent: false);
             if (!RequiresInvoiceUnit(observation, report, unit, pending)) continue;
@@ -143,8 +146,12 @@ public static class CartExitQueue
         {
             PendingWeightG = PendingPart(eligible.Where(item => choice.SessionItemIds.Contains(item.Id)).ToList(), report)
         }).ToList();
+        // Unbilled recognized observations only settle as Pending-only when their weight actually explains the exit drop.
+        var identifiedRange = CartWeightPolicy.Sum(identified.Select(observation =>
+            CartWeightRange.For(observation.ExpectedWeightG, observation.WeightTolerancePercent)));
         var knownUnbilled = identified.Count > 0 && identified.Count == observations.Count
-            && identified.All(observation => !eligible.Any(item => item.Barcode == observation.DetectedBarcode));
+            && identified.All(observation => !eligible.Any(item => item.Barcode == observation.DetectedBarcode))
+            && identifiedRange.Expand(report.ExitWeightUncertaintyG).Contains(weight);
         var pendingOnly = pending > 0 && weight <= (long)pending + report.ExitPendingUncertaintyG + report.ExitWeightUncertaintyG
             && (knownUnbilled || matches.Complete && choices.Count > 0 && choices.All(choice => choice.SessionItemIds.Count == 0));
         return (choices, matches.Complete, pendingOnly);

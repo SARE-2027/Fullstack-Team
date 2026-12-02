@@ -55,7 +55,7 @@ public sealed class CartMovementProcessor(IOptions<CartMovementOptions> options,
         }
         foreach (var item in movement.Items.Where(item => item.Action == CartItemAction.Exit).Except(roundTrips))
         {
-            if (item.ReasonCode is not null || exitQuestionOpen)
+            if (item.ReasonCode is not null)
             {
                 exits.Add(item);
                 continue;
@@ -63,8 +63,16 @@ public sealed class CartMovementProcessor(IOptions<CartMovementOptions> options,
             var candidates = ExitCandidates(item, inside, changes);
             var selected = ChooseExit(item, movement, candidates);
             if (item.TargetSessionItemId.HasValue && selected is null)
+            {
                 itemProblem ??= item.ReasonCode = "ITEM_NOT_IN_SESSION";
-            else if (session.PendingWeightG > 0)
+                continue;
+            }
+            if (exitQuestionOpen)
+            {
+                exits.Add(item);
+                continue;
+            }
+            if (session.PendingWeightG > 0)
             {
                 // مع وجود مجهول، رؤية نفس الباركود لا تثبت أن الوحدة المحسوبة هي التي خرجت.
                 item.ReasonCode = candidates.Count > 0 ? "INVOICE_OR_PENDING" : null;
@@ -104,36 +112,25 @@ public sealed class CartMovementProcessor(IOptions<CartMovementOptions> options,
         var baselineValid = !movement.HasBasketChange || !missingWeight
             && beforeRange.Contains(movement.WeightBeforeG!.Value);
 
-        // نستخدم المتبقي لدعم مرشح ضعيف واحد فقط. الباركود والثقة الأصليان لا يتغيران.
-        var uncertain = unknownEntries.Concat(exits.Where(item => item.ReasonCode == "LOW_CONFIDENCE")).ToList();
-        if (baselineValid && uncertain.Count == 1 && unknownEntries.Count + exits.Count == 1
-            && uncertain[0] is
+        // Rescue a single low-confidence Enter candidate using the unexplained residual weight.
+        // Low-confidence Exits intentionally remain unidentified so CartExitQueue resolves unique weight matches
+        // or asks the shopper when multiple items share a weight (equal weights never establish identity).
+        var initialResidual = actual - changes.Sum(PhysicalWeight);
+        if (baselineValid && unknownEntries.Count == 1 && exits.Count == 0
+            && unknownEntries[0] is
             {
-                ReasonCode: "LOW_CONFIDENCE", Confidence: not null, ExpectedWeightG: > 0
+                Action: CartItemAction.Enter, ReasonCode: "LOW_CONFIDENCE", Confidence: not null, ExpectedWeightG: > 0
             } weak)
         {
-            var existing = weak.Action == CartItemAction.Enter ? waiting.FirstOrDefault(unit => unit.Barcode == weak.DetectedBarcode)
-                : ChooseExit(weak, movement, ExitCandidates(weak, inside, changes));
+            var existing = waiting.FirstOrDefault(unit => unit.Barcode == weak.DetectedBarcode);
             var candidateRange = existing is not null ? UnitRange(existing)
                 : CartWeightRange.For(weak.ExpectedWeightG, weak.WeightTolerancePercent);
-            var expectedRange = CartWeightPolicy.Sum(changes.Select(PhysicalRange))
-                + (weak.Action == CartItemAction.Enter ? candidateRange : candidateRange.Negative());
-            if (expectedRange.Contains(actual) && actual != 0)
+            var expectedRange = CartWeightPolicy.Sum(changes.Select(PhysicalRange)) + candidateRange;
+            if (initialResidual != 0 && expectedRange.Contains(actual)
+                && StageEntry(session.Id, weak, catalog, waiting, changes, additions, now))
             {
-                if (weak.Action == CartItemAction.Enter && StageEntry(session.Id, weak, catalog, waiting, changes, additions, now))
-                {
-                    unknownEntries.Remove(weak);
-                    weak.ReasonCode = "WEIGHT_SUPPORTED";
-                }
-                else if (weak.Action == CartItemAction.Exit)
-                {
-                    weak.ReasonCode = "WEIGHT_SUPPORTED";
-                    if (!exitQuestionOpen && session.PendingWeightG == 0 && existing is not null)
-                    {
-                        exits.Remove(weak);
-                        changes.Add(new(weak, existing, CartItemEffect.Removed));
-                    }
-                }
+                unknownEntries.Remove(weak);
+                weak.ReasonCode = "WEIGHT_SUPPORTED";
             }
         }
 
@@ -158,8 +155,10 @@ public sealed class CartMovementProcessor(IOptions<CartMovementOptions> options,
                 ReasonCode = "UNIDENTIFIED_WEIGHT"
             });
         // المتبقي السالب خروج لم ترصده الكاميرا، حتى لو غطاه دخول معروف وصافي الحركة موجب أو صفر.
-        // نحتاج محتويات سابقة يمكن أن تخرج؛ لا نخترع خروجًا من سلة كانت فارغة لتبرير دخول لم يزِد الوزن.
+        // لا نخترع خروجًا من سلة فارغة فيزيائيًا على الميزان (WeightBeforeG == 0) أو أثقل مما كان على الميزان قبل الحركة.
         if (unknownEntries.Count == 0 && exits.Count == 0 && remainderRange.Max < 0
+            && movement.WeightBeforeG > 0
+            && -remainder <= movement.WeightBeforeG.Value + physicalUncertainty
             && (inside.Count > 0 || session.PendingWeightG > 0))
             exits.Add(new CartMovementItem
             {

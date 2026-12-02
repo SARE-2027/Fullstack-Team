@@ -49,7 +49,8 @@ SessionUpdated after committing. The common `CartAuditCommand` body is:
 
 `sequence` is the next **session** sequence, shared with device reports. Commands
 must be serialized against the latest snapshot. DeviceBootId is correlation data,
-not administrator authentication. On lost acknowledgement retry the exact body/IDs.
+not administrator authentication. Invalid command metadata returns HTTP `400`
+(`VALIDATION_FAILED`). On lost acknowledgement retry the exact body/IDs.
 On a definite version/sequence rejection, synchronize before constructing a new command.
 The server creates all draft/invoice piece IDs and the audit ID.
 
@@ -71,7 +72,7 @@ for the active recount; the completed audit remains stored for review.
 
 | Transport / operation | Caller | Extra fields / effect |
 | --- | --- | --- |
-| Hub RequestStaff(sessionId, command) | Joined device bound to this session | Optional reason (max 200); records help request and freezes accounting. |
+| Hub RequestStaff(sessionId, command) | Joined device bound to this session | Optional reason (max 200; blank/whitespace normalizes to `CUSTOMER_REQUESTED_HELP`); records help request and freezes accounting. |
 | HTTP POST audit/start | Staff / Admin JWT | Requires NeedsStaff; creates an empty draft. Start **before** removing goods. |
 | HTTP POST audit/remove-item | Staff / Admin JWT | auditId and auditItemId; removes a mistaken scan from the draft. Fresh final weight required afterward. |
 | HTTP POST audit/commit | Staff / Admin JWT | auditId; validates the final stable weight and atomically replaces the invoice with the reviewed draft. |
@@ -98,7 +99,9 @@ can impersonate a staff member. Device-only callers cannot start/approve a recou
    network retries with the original eventId never duplicate a scan.
 6. Cart sends the final stable weight-only report after all scanning/corrections.
    A weight-only report has `items: []`, the active `auditId` and a stable Weight object.
-   Its capture timestamp must follow counted scans. The administrator decides when to commit once a stable weight follows the last scan/correction.
+   Its capture timestamp must follow counted scans. Rejected scans (such as
+   `UNKNOWN_BARCODE`) add no draft item and do not invalidate an already captured
+   stable weight. The administrator decides when to commit once a stable weight follows the last counted scan/correction.
 7. Employee confirms the physical contents to the administrator. Administrator reviews
    and commits. Matching weight is an additional check, not proof of product identity.
 

@@ -814,7 +814,7 @@ public sealed class ShelfHardeningTests : IAsyncLifetime
         var started = (await startResp.Content.ReadFromJsonAsync<CartMovementResult>())!;
         var auditId = started.Session.Audit!.Id;
 
-        var auditNow = DateTime.UtcNow;
+        var auditNow = UtcNow();
         var auditScan = await cartHub.InvokeAsync<CartMovementResult>("ReportCartMovement", session.SessionId,
             new CartMovementRequest(Guid.NewGuid(), Guid.NewGuid(), 3, bootId, auditNow, auditNow,
                 [new(CartItemAction.Scan, BarcodeA, CartItemSource.Scanner)],

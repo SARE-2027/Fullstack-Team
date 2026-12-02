@@ -640,6 +640,25 @@ public sealed class SessionCartIntegrationTests : IAsyncLifetime
         Assert.Equal(_adminId, closed.ClosedByUserId);
     }
 
+    [Fact]
+    public async Task CloseSessionKeepsHealthyCartActiveAndDisablesOnlyLowBatteryCart()
+    {
+        // Healthy battery (90%): close succeeds and cart remains Active without triggering a cart-disable write.
+        var healthySession = await StartAsync(new StartSessionRequest(CartId));
+        var closeHealthy = await _client.PostAsJsonAsync($"/api/v1/sessions/{healthySession.SessionId}/close", new CloseSessionRequest());
+        Assert.Equal(HttpStatusCode.OK, closeHealthy.StatusCode);
+        await _factory.InDatabaseAsync(async db =>
+            Assert.Equal(CartStatus.Active, (await db.Carts.SingleAsync(c => c.Id == CartId)).Status));
+
+        // Low battery (10% <= threshold): close transitions cart to Disabled.
+        var lowSession = await StartAsync(new StartSessionRequest(CartId));
+        await TelemetryAsync(10);
+        var closeLow = await _client.PostAsJsonAsync($"/api/v1/sessions/{lowSession.SessionId}/close", new CloseSessionRequest());
+        Assert.Equal(HttpStatusCode.OK, closeLow.StatusCode);
+        await _factory.InDatabaseAsync(async db =>
+            Assert.Equal(CartStatus.Disabled, (await db.Carts.SingleAsync(c => c.Id == CartId)).Status));
+    }
+
     private async Task<CartSummaryResponse> StartAsync(StartSessionRequest request)
     {
         var response = await _client.PostAsJsonAsync("/api/v1/sessions", request);

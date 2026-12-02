@@ -100,7 +100,7 @@ public sealed partial class CartMovementService(
             || request.Sequence is < 1 or >= int.MaxValue || string.IsNullOrWhiteSpace(request.ExpectedVersion)
             || request.SessionItemIds is null || request.SessionItemIds.Count > 500
             || request.SessionItemIds.Distinct().Count() != request.SessionItemIds.Count)
-            throw new ConflictException("Valid command metadata and distinct invoice IDs are required.", "VALIDATION_FAILED");
+            throw new BusinessRuleException("Valid command metadata and distinct invoice IDs are required.", "VALIDATION_FAILED");
         var hash = Hash(request);
         var receipt = await repository.GetReceiptAsync(request.EventId, ct);
         if (receipt is not null) return await ReplayAsync(receipt, sessionId, request.MovementId, hash, ct);
@@ -140,7 +140,9 @@ public sealed partial class CartMovementService(
         var selectedRange = CartWeightPolicy.Sum(selected.Select(CartMovementProcessor.UnitRange));
         var possibleExit = selectedRange + new CartWeightRange(0, report.ExitPendingWeightG > 0
             ? (long)report.ExitPendingWeightG + report.ExitPendingUncertaintyG : 0);
-        if (request.NeedsStaff || !CartExitQueue.SelectionMatchesIdentification(selected, report)
+        if (request.NeedsStaff
+            || (selected.Count == 0 && report.ExitPendingWeightG == 0)
+            || !CartExitQueue.SelectionMatchesIdentification(selected, report)
             || !CartExitQueue.SelectionLeavesLaterEvidence(invoice, report, selected, unresolved)
             || !possibleExit.Expand(report.ExitWeightUncertaintyG)
             .Contains(report.UnconfirmedExitWeightG.Value))

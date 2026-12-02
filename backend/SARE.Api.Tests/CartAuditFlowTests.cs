@@ -484,6 +484,48 @@ public sealed class CartAuditFlowTests : IAsyncLifetime
         await _factory.InDatabaseAsync(async db => Assert.False(await db.CartBasketAudits.AnyAsync()));
     }
 
+    [Fact]
+    public async Task InvalidAuditAndExitConfirmationMetadataReturnsHttp400ValidationFailed()
+    {
+        var invalidAudit = new CartAuditCommand(Guid.Empty, Guid.NewGuid(), 1, _boot, "v");
+        var auditResponse = await _adminClient.PostAsJsonAsync($"/api/v1/sessions/{_session}/audit/start", invalidAudit);
+        Assert.Equal(HttpStatusCode.BadRequest, auditResponse.StatusCode);
+        Assert.Contains("VALIDATION_FAILED", await auditResponse.Content.ReadAsStringAsync());
+
+        var invalidConfirm = new ConfirmExitChoiceRequest(Guid.Empty, Guid.NewGuid(), 1, _boot, Guid.NewGuid(), "v", []);
+        var confirmResponse = await _adminClient.PostAsJsonAsync($"/api/v1/sessions/{_session}/exit-confirmation", invalidConfirm);
+        Assert.Equal(HttpStatusCode.BadRequest, confirmResponse.StatusCode);
+        Assert.Contains("VALIDATION_FAILED", await confirmResponse.Content.ReadAsStringAsync());
+    }
+
+    [Fact]
+    public async Task RejectedUnknownBarcodeAuditScanDoesNotInvalidatePriorStableWeight()
+    {
+        var audit = await StartAsync();
+        await ReportAsync([Scan("A")], audit: audit);
+        await ReportAsync([], new(0, 100, true), audit: audit);
+
+        // Accidental scan of an unknown barcode is rejected and adds zero draft items; prior stable weight remains valid.
+        var unknown = await ReportAsync([Scan("UNKNOWN-BARCODE")], audit: audit);
+        Assert.Equal("Rejected", Assert.Single(unknown.Movement.Items).Outcome);
+        Assert.Equal("UNKNOWN_BARCODE", unknown.Movement.Items[0].ReasonCode);
+
+        // Commit succeeds immediately without requiring another weight snapshot.
+        var committed = await AdminAsync("commit", audit);
+        Assert.Equal(BasketState.Verified, committed.Session.BasketState);
+        Assert.Equal("A", Assert.Single(committed.Session.Items).Barcode);
+        Assert.True(committed.Session.CanCheckout);
+    }
+
+    [Fact]
+    public async Task BlankRequestStaffReasonNormalizesToDefaultReason()
+    {
+        var command = (await CommandAsync()) with { Reason = "   " };
+        var requested = await _cart.InvokeAsync<CartMovementResult>("RequestStaff", _session, command);
+        Assert.Equal(BasketState.NeedsStaff, requested.Session.BasketState);
+        Assert.Equal("CUSTOMER_REQUESTED_HELP", requested.Session.StaffRequestReason);
+    }
+
     private async Task<Guid> StartAsync()
     {
         await _cart.InvokeAsync<CartMovementResult>("RequestStaff", _session, await CommandAsync());
