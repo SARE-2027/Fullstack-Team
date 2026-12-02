@@ -4,11 +4,16 @@ using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.AspNetCore.SignalR.Client;
+using Microsoft.Extensions.Caching.Distributed;
+using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 using SARE.Api.Services;
 using SARE.Application.Common;
+using SARE.Application.Common.Interfaces;
 using SARE.Application.DTOs.Cart;
 using SARE.Application.DTOs.Shelves;
+using SARE.Application.Services;
 using SARE.Domain.Enums;
 using SARE.Domain.Users;
 using SARE.Infrastructure.Persistence;
@@ -364,6 +369,190 @@ public sealed class CartFleetAndTelemetryTests : IAsyncLifetime
         await Assert.ThrowsAsync<HubException>(() =>
             cartHub.InvokeAsync<CartSummaryResponse?>("JoinCartGroup", created.CartId, created.HardwareToken));
         Assert.Null(await cartHub.InvokeAsync<CartSummaryResponse?>("JoinCartGroup", created.CartId, rotated.HardwareToken));
+    }
+
+    [Fact]
+    public void HardwarePresenceTrackerSuppressesStaleOfflineSweepWhenMarkedOnlineConcurrently()
+    {
+        var clock = new MutableTimeProvider(new DateTimeOffset(2026, 12, 2, 12, 0, 0, TimeSpan.Zero));
+        var tracker = new HardwarePresenceTracker(clock);
+
+        // Cart-1 is marked online at 12:00:00.
+        tracker.MarkOnline(HardwareDeviceKind.Cart, "CART-1");
+
+        // Sweep starts at 12:06:01 (past offline cutoff) and reads stale DB snapshot showing CART-1 offline.
+        clock.Advance(TimeSpan.FromSeconds(CartFleetRules.OfflineThresholdSeconds + 1));
+        var sweepStartedAtUtc = clock.GetUtcNow().UtcDateTime;
+
+        // Before DetectOfflineTransitions finishes, live telemetry arrives for CART-1 and a brand-new CART-NEW!
+        clock.Advance(TimeSpan.FromMilliseconds(15));
+        tracker.MarkOnline(HardwareDeviceKind.Cart, "CART-1");
+        tracker.MarkOnline(HardwareDeviceKind.Cart, "CART-NEW");
+
+        var staleSnapshot = new[] { (Id: "CART-1", IsOnline: false) };
+        var transitions = tracker.DetectOfflineTransitions(
+            HardwareDeviceKind.Cart, staleSnapshot, x => x.Id, x => x.IsOnline, sweepStartedAtUtc);
+
+        // Neither CART-1 nor CART-NEW may be marked offline or pruned by the stale sweep.
+        Assert.Empty(transitions);
+
+        // Later, after both actually go silent past the threshold, a fresh sweep detects BOTH going offline once.
+        clock.Advance(TimeSpan.FromSeconds(CartFleetRules.OfflineThresholdSeconds + 5));
+        var laterSweepStartedAtUtc = clock.GetUtcNow().UtcDateTime;
+        var realOfflineSnapshot = new[] { (Id: "CART-1", IsOnline: false), (Id: "CART-NEW", IsOnline: false) };
+
+        var laterTransitions = tracker.DetectOfflineTransitions(
+            HardwareDeviceKind.Cart, realOfflineSnapshot, x => x.Id, x => x.IsOnline, laterSweepStartedAtUtc);
+        Assert.Equal(2, laterTransitions.Count);
+        Assert.Contains(laterTransitions, x => x.Id == "CART-1");
+        Assert.Contains(laterTransitions, x => x.Id == "CART-NEW");
+
+        // Subsequent sweep does not re-emit offline transitions.
+        Assert.Empty(tracker.DetectOfflineTransitions(
+            HardwareDeviceKind.Cart, realOfflineSnapshot, x => x.Id, x => x.IsOnline, laterSweepStartedAtUtc.AddSeconds(60)));
+    }
+
+    [Fact]
+    public async Task RegistrationGatesAutoExpireAfterTtlAndCanBeManuallyClosed()
+    {
+        var cache = new MemoryDistributedCache(Options.Create(new MemoryDistributedCacheOptions()));
+        var cartGate = new CartRegistrationGate(cache);
+        var shelfGate = new ShelfRegistrationGate(cache);
+
+        Assert.False(await cartGate.IsOpenAsync());
+        Assert.False(await shelfGate.IsOpenAsync());
+
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => cartGate.SetAsync(true, openDuration: TimeSpan.Zero));
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => shelfGate.SetAsync(true, openDuration: TimeSpan.FromSeconds(-1)));
+
+        await cartGate.SetAsync(true, openDuration: TimeSpan.FromMilliseconds(80));
+        await shelfGate.SetAsync(true, openDuration: TimeSpan.FromMilliseconds(80));
+        Assert.True(await cartGate.IsOpenAsync());
+        Assert.True(await shelfGate.IsOpenAsync());
+
+        // Wait for short TTL to auto-expire both gates without manual SetAsync(false).
+        var deadline = DateTime.UtcNow.AddSeconds(2);
+        while ((await cartGate.IsOpenAsync() || await shelfGate.IsOpenAsync()) && DateTime.UtcNow < deadline)
+            await Task.Delay(25);
+
+        Assert.False(await cartGate.IsOpenAsync());
+        Assert.False(await shelfGate.IsOpenAsync());
+
+        // Manual close still works immediately while within default 15-minute TTL.
+        await cartGate.SetAsync(true);
+        Assert.True(await cartGate.IsOpenAsync());
+        await cartGate.SetAsync(false);
+        Assert.False(await cartGate.IsOpenAsync());
+    }
+
+    [Fact]
+    public async Task RotateShelfTokenEvictsPassiveShelfHubConnectionAndBypassesTrackedIdentityMap()
+    {
+        AuthorizeAs(UserRoles.Admin);
+        var created = (await (await _client.PostAsJsonAsync("/api/v1/shelves", new CreateShelfRequest(Label: "Evict-Aisle")))
+            .Content.ReadFromJsonAsync<ShelfRegistrationResponse>())!;
+
+        // Part 1: Passive shelf connection joins ShelfGroup, then token rotates -> must be evicted immediately.
+        var passiveEvents = new ConcurrentQueue<ShelfSummaryResponse>();
+        await using var passiveShelfHub = CreateShelfHub();
+        passiveShelfHub.On<ShelfSummaryResponse>("ShelfUpdated", s => passiveEvents.Enqueue(s));
+        await passiveShelfHub.StartAsync();
+        await passiveShelfHub.InvokeAsync<ShelfSummaryResponse>("JoinShelfGroup", created.ShelfId, created.HardwareToken);
+
+        // Verify ShelfHub validation error surfaces field-level details.
+        var badTelemetryErr = await Assert.ThrowsAsync<HubException>(() =>
+            passiveShelfHub.InvokeAsync<ShelfTelemetryResponse>("UpdateShelfTelemetry",
+                new UpdateShelfTelemetryRequest(Status: ShelfStatus.Restocking)));
+        Assert.Contains("VALIDATION_FAILED:", badTelemetryErr.Message);
+        Assert.Contains("Active or Disabled", badTelemetryErr.Message);
+
+        var rotateResp = await _client.PostAsync($"/api/v1/shelves/{created.ShelfId}/rotate-token", content: null);
+        Assert.Equal(HttpStatusCode.OK, rotateResp.StatusCode);
+        var rotated = (await rotateResp.Content.ReadFromJsonAsync<ShelfTokenRotationResponse>())!;
+
+        // Trigger a ShelfUpdated broadcast using the new token; the evicted passive connection must NOT receive it.
+        using (var newReq = new HttpRequestMessage(HttpMethod.Patch, $"/api/v1/shelves/{created.ShelfId}/telemetry")
+        {
+            Content = JsonContent.Create(new UpdateShelfTelemetryRequest(BatteryPct: 77))
+        })
+        {
+            newReq.Headers.Add("X-Shelf-Token", rotated.HardwareToken);
+            Assert.Equal(HttpStatusCode.OK, (await _client.SendAsync(newReq)).StatusCode);
+        }
+
+        await Task.Delay(250);
+        Assert.Empty(passiveEvents);
+
+        // Old connection is also rejected on active commands and evicted cleanly.
+        var revokedErr = await Assert.ThrowsAsync<HubException>(() =>
+            passiveShelfHub.InvokeAsync<ShelfTelemetryResponse>("UpdateShelfTelemetry",
+                new UpdateShelfTelemetryRequest(BatteryPct: 76)));
+        Assert.Contains("INVALID_SHELF_TOKEN:", revokedErr.Message);
+
+        // Part 2: IShelfRepository.GetTokenHashNoTrackingAsync bypasses EF FindAsync Identity Map cache.
+        using (var scope = _factory.Services.CreateScope())
+        {
+            var repo = scope.ServiceProvider.GetRequiredService<IShelfRepository>();
+            var tracked = (await repo.GetByIdAsync(created.ShelfId))!;
+            var oldHash = tracked.TokenHash;
+
+            var secondRotate = await _client.PostAsync($"/api/v1/shelves/{created.ShelfId}/rotate-token", content: null);
+            Assert.Equal(HttpStatusCode.OK, secondRotate.StatusCode);
+            rotated = (await secondRotate.Content.ReadFromJsonAsync<ShelfTokenRotationResponse>())!;
+
+            var freshHash = await repo.GetTokenHashNoTrackingAsync(created.ShelfId);
+            Assert.NotNull(freshHash);
+            Assert.NotEqual(oldHash, freshHash);
+        }
+
+        // Part 3: Staff+Shelf connection joins both groups, token rotates while in ShelfAdmins, then LeaveShelvesGroup evicts it.
+        var dualEvents = new ConcurrentQueue<ShelfSummaryResponse>();
+        await using var staffShelfHub = CreateShelfHub(UserRoles.Admin);
+        staffShelfHub.On<ShelfSummaryResponse>("ShelfUpdated", s => dualEvents.Enqueue(s));
+        await staffShelfHub.StartAsync();
+        await staffShelfHub.InvokeAsync<ShelfSummaryResponse>("JoinShelfGroup", created.ShelfId, rotated.HardwareToken);
+        await staffShelfHub.InvokeAsync("JoinShelvesGroup");
+
+        var thirdRotate = await _client.PostAsync($"/api/v1/shelves/{created.ShelfId}/rotate-token", content: null);
+        Assert.Equal(HttpStatusCode.OK, thirdRotate.StatusCode);
+        var latestRotated = (await thirdRotate.Content.ReadFromJsonAsync<ShelfTokenRotationResponse>())!;
+
+        await staffShelfHub.InvokeAsync("LeaveShelvesGroup");
+        while (dualEvents.TryDequeue(out _)) { }
+
+        using (var latestReq = new HttpRequestMessage(HttpMethod.Patch, $"/api/v1/shelves/{created.ShelfId}/telemetry")
+        {
+            Content = JsonContent.Create(new UpdateShelfTelemetryRequest(BatteryPct: 65))
+        })
+        {
+            latestReq.Headers.Add("X-Shelf-Token", latestRotated.HardwareToken);
+            Assert.Equal(HttpStatusCode.OK, (await _client.SendAsync(latestReq)).StatusCode);
+        }
+
+        await Task.Delay(250);
+        Assert.Empty(dualEvents);
+    }
+
+    [Fact]
+    public void ShelfConnectionRegistryTracksSwitchesUntracksAndDrainsAtomically()
+    {
+        var registry = new ShelfConnectionRegistry();
+        registry.Track("SHELF-A", "conn-1");
+        registry.Track("SHELF-A", "conn-2");
+
+        // Re-tracking conn-1 to SHELF-B moves it cleanly out of SHELF-A.
+        registry.Track("SHELF-B", "conn-1");
+        Assert.Equal(["conn-2"], registry.DrainShelf("SHELF-A"));
+        Assert.Empty(registry.DrainShelf("SHELF-A"));
+
+        // Disconnect untracking removes conn-1 from SHELF-B.
+        registry.Untrack("conn-1");
+        Assert.Empty(registry.DrainShelf("SHELF-B"));
+
+        // Explicit shelf+connection untrack removes only the matching pair.
+        registry.Track("SHELF-C", "conn-3");
+        registry.Untrack("SHELF-WRONG", "conn-3");
+        Assert.Equal(["conn-3"], registry.DrainShelf("SHELF-C"));
     }
 
     private sealed class MutableTimeProvider(DateTimeOffset start) : TimeProvider

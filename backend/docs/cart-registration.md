@@ -15,7 +15,7 @@ All cart devices run the same firmware image. Each cart's identity is persisted 
 - `RegisterCart` is `[AllowAnonymous]` but **closed by default**.
 - An `Admin` opens registration during physical onboarding via `SetCartRegistrationOpen(true)` on `/hubs/cart`, provisions the carts, and closes it via `SetCartRegistrationOpen(false)` (current state can be read with `GetCartRegistrationOpen()`).
 - While closed, `RegisterCart` fails with `REGISTRATION_CLOSED` without writing to the database.
-- The gate state is backed by `IDistributedCache` (`CartRegistrationGate`, key `sare:cart:registration-open`), which runs in-memory locally (resetting to closed on restart) and shares state across instances when backed by Redis. Closing registration only blocks new provisioning; already-registered carts continue calling `JoinCartGroup` normally.
+- The gate state is backed by `IDistributedCache` (`CartRegistrationGate`, key `sare:cart:registration-open`), which runs in-memory locally (resetting to closed on restart) and shares state across instances when backed by Redis. Opening the gate sets an automatic `15`-minute absolute expiration (`DefaultOpenDuration`) so an abandoned onboarding window closes automatically; calling `SetCartRegistrationOpen(true)` again refreshes the window. Closing registration only blocks new provisioning; already-registered carts continue calling `JoinCartGroup` normally.
 - `RegisterCart` does not join any groups, does not start a session, and never broadcasts the raw `hardwareToken` to other subscribers (only `CartUpdated` without the token is broadcast to dashboard listeners).
 
 ### Device Boot Example

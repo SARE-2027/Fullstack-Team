@@ -7,7 +7,8 @@ namespace SARE.Api.Services;
 
 public class ShelfNotificationService(
     IHubContext<ShelfHub> hubContext,
-    ILogger<ShelfNotificationService> logger) : IShelfNotificationService
+    ILogger<ShelfNotificationService> logger,
+    ShelfConnectionRegistry? connectionRegistry = null) : IShelfNotificationService
 {
     public Task NotifyShelfUpdatedAsync(ShelfSummaryResponse shelf, CancellationToken ct = default) =>
         SendAsync([ShelfHub.ShelfAdminsGroup, ShelfHub.ShelfGroup(shelf.ShelfId)], "ShelfUpdated", shelf, ct);
@@ -25,6 +26,22 @@ public class ShelfNotificationService(
 
     public Task NotifyLowShelfBatteryAsync(string shelfId, short batteryPct, CancellationToken ct = default) =>
         SendAsync([ShelfHub.ShelfAdminsGroup], "LowShelfBatteryWarning", new { shelfId, batteryPct }, ct);
+
+    public async Task RevokeShelfConnectionsAsync(string shelfId, CancellationToken ct = default)
+    {
+        if (connectionRegistry is null) return;
+        foreach (var connectionId in connectionRegistry.DrainShelf(shelfId))
+        {
+            try
+            {
+                await hubContext.Groups.RemoveFromGroupAsync(connectionId, ShelfHub.ShelfGroup(shelfId), ct);
+            }
+            catch (Exception ex)
+            {
+                logger.LogWarning(ex, "Failed to evict revoked SignalR connection {ConnectionId} for shelf {ShelfId}.", connectionId, shelfId);
+            }
+        }
+    }
 
     // الإشعارات best-effort بعد الحفظ؛ فشل الإرسال لا يلغي ما تم حفظه.
     private async Task SendAsync(IReadOnlyList<string> groups, string eventName, object payload, CancellationToken ct)

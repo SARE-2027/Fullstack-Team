@@ -43,6 +43,7 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<CartRegistrationGate>();
         services.AddSingleton<HardwarePresenceBackgroundService>();
         services.AddHostedService(sp => sp.GetRequiredService<HardwarePresenceBackgroundService>());
+        services.AddSingleton<ShelfConnectionRegistry>();
         services.AddScoped<IShelfNotificationService, ShelfNotificationService>();
         services.AddSingleton<ShelfRegistrationGate>();
         services.AddDistributedMemoryCache();

@@ -7,9 +7,12 @@ namespace SARE.Api.Services;
 public sealed class HardwarePresenceBackgroundService(
     IServiceScopeFactory scopeFactory,
     IHardwarePresenceTracker presenceTracker,
-    ILogger<HardwarePresenceBackgroundService> logger) : BackgroundService
+    ILogger<HardwarePresenceBackgroundService> logger,
+    TimeProvider? timeProvider = null) : BackgroundService
 {
     private const int ShelfPageSize = 200;
+
+    private DateTime UtcNow() => (timeProvider ?? TimeProvider.System).GetUtcNow().UtcDateTime;
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -39,9 +42,10 @@ public sealed class HardwarePresenceBackgroundService(
             var cartService = scope.ServiceProvider.GetRequiredService<ICartService>();
             var notifications = scope.ServiceProvider.GetRequiredService<ICartNotificationService>();
 
+            var sweepStartedAtUtc = UtcNow();
             var carts = await cartService.GetCartsAsync(ct);
             var newlyOffline = presenceTracker.DetectOfflineTransitions(
-                HardwareDeviceKind.Cart, carts, c => c.CartId, c => c.IsOnline);
+                HardwareDeviceKind.Cart, carts, c => c.CartId, c => c.IsOnline, sweepStartedAtUtc);
             if (newlyOffline.Count == 0) return 0;
 
             await Task.WhenAll(newlyOffline.Select(cart => notifications.NotifyCartUpdatedAsync(cart, ct)));
@@ -67,6 +71,7 @@ public sealed class HardwarePresenceBackgroundService(
             var shelfService = scope.ServiceProvider.GetRequiredService<IShelfService>();
             var notifications = scope.ServiceProvider.GetRequiredService<IShelfNotificationService>();
 
+            var sweepStartedAtUtc = UtcNow();
             var allShelves = new List<ShelfSummaryResponse>();
             var page = 1;
             while (true)
@@ -79,7 +84,7 @@ public sealed class HardwarePresenceBackgroundService(
             }
 
             var newlyOffline = presenceTracker.DetectOfflineTransitions(
-                HardwareDeviceKind.Shelf, allShelves, s => s.ShelfId, s => s.IsOnline);
+                HardwareDeviceKind.Shelf, allShelves, s => s.ShelfId, s => s.IsOnline, sweepStartedAtUtc);
             if (newlyOffline.Count == 0) return 0;
 
             await Task.WhenAll(newlyOffline.Select(shelf => notifications.NotifyShelfUpdatedAsync(shelf, ct)));

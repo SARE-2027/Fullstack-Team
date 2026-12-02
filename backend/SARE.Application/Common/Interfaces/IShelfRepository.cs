@@ -16,6 +16,7 @@ public sealed record ShelfDashboardProjection(
 public interface IShelfRepository
 {
     Task<Shelf?> GetByIdAsync(string shelfId, CancellationToken ct = default);
+    Task<string?> GetTokenHashNoTrackingAsync(string shelfId, CancellationToken ct = default);
     Task AddAsync(Shelf shelf, CancellationToken ct = default);
     Task SaveChangesAsync(CancellationToken ct = default);
     Task<ShelfVariantWeightInfo?> GetVariantWeightAndToleranceAsync(Guid variantId, CancellationToken ct = default);

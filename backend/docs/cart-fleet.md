@@ -11,8 +11,8 @@ For first-time hardware provisioning see [cart-registration.md](cart-registratio
 | Method | Route | Access | Status Codes | Description |
 | --- | --- | --- | --- | --- |
 | `POST` | `/api/v1/carts` | `Admin` | `201`, `400`, `401`, `403` | Manually provision a new cart (`Cache-Control: no-store`) |
-| `POST` | `/api/v1/carts/{cartId}/rotate-token` | `Admin` | `200`, `401`, `403`, `404` | Rotate a cart's hardware token (`Cache-Control: no-store`); immediately revokes the old token |
-| `GET` | `/api/v1/carts` | `Staff` (`Staff` / `Admin`) | `200`, `401`, `403` | List all carts in the fleet ordered by `cartId` |
+| `POST` | `/api/v1/carts/{cartId}/rotate-token` | `Admin` | `200`, `401`, `403`, `404` | Rotate a cart's hardware token (`Cache-Control: no-store`); immediately revokes the old token and evicts active SignalR connections from its broadcast groups |
+| `GET` | `/api/v1/carts` | `Staff` (`Staff` / `Admin`) | `200`, `401`, `403` | List all carts in the fleet ordered by `lastSeenAt` descending (never-seen last), then `cartId` |
 | `GET` | `/api/v1/carts/{cartId}` | `Staff` (`Staff` / `Admin`) | `200`, `401`, `403`, `404` | Read one cart's fleet status, battery, online state, and active session |
 | `PATCH` | `/api/v1/carts/{cartId}/status` | `Staff` (`Staff` / `Admin`) | `200`, `400`, `401`, `403`, `404` | Enable or disable a cart (`Active = 0`, `Disabled = 1`) |
 | `GET` | `/api/v1/carts/{cartId}/session` | `Staff` (`Staff` / `Admin`) | `200`, `401`, `403`, `404` | Read the currently open session on this cart (`404` if none) |
@@ -98,9 +98,10 @@ Requires `X-Cart-Token: <hardwareToken>` on HTTP (or a joined hardware connectio
 
 - **Single Fleet Event (`CartUpdated`):** Whenever a cart is registered, receives telemetry, changes status, opens/closes a session, or goes offline, the server publishes `CartUpdated` (`CartFleetItemResponse`) to:
   1. Dashboard subscribers in `SessionAdmins` (joined via `JoinSessionsGroup` on `/hubs/cart` — `Staff` / `Admin`).
-  2. The cart's own group (`cart_{cartId}`).
+  2. The cart's session-update group (`session_cart_{cartId}`, kept disjoint from `SessionAdmins` to prevent duplicate deliveries; `CheckoutSuccess` targets `cart_{cartId}`).
 - **No separate `LowBatteryWarning` event:** Clients read `isLowBattery` and `batteryPct` directly from `CartUpdated`.
 - **Automatic Offline Detection (`HardwarePresenceBackgroundService` + `HardwarePresenceTracker`):**
   - Runs as a background worker every `60` seconds covering **both Carts and Smart Shelves**.
   - Performs an initial seed sweep on startup so already-offline devices do not trigger false alerts.
   - Whenever a previously online device transitions from `isOnline == true` to `isOnline == false`, the server broadcasts `CartUpdated` (for carts) or `ShelfUpdated` (for shelves) **once per transition** — it will not re-broadcast until the device reports telemetry (comes back online) and subsequently goes offline again.
+  - Each sweep captures its `sweepStartedAtUtc` timestamp before querying the database and skips offline transitions for any device marked online by live telemetry at or after `sweepStartedAtUtc`, preventing stale sweep snapshots from overwriting live `isOnline: true` updates.

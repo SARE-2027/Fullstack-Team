@@ -15,7 +15,8 @@ namespace SARE.Api.Hubs;
 public class ShelfHub(
     IShelfRepository shelves,
     IShelfService shelfService,
-    ShelfRegistrationGate registrationGate) : Hub
+    ShelfRegistrationGate registrationGate,
+    ShelfConnectionRegistry connectionRegistry) : Hub
 {
     private const string ShelfConnectionKey = "AuthenticatedShelf";
     private const string ShelfAdminsJoinedKey = "ShelfAdminsJoined";
@@ -63,7 +64,22 @@ public class ShelfHub(
         await Groups.RemoveFromGroupAsync(Context.ConnectionId, ShelfAdminsGroup);
         if (Context.Items.TryGetValue(ShelfConnectionKey, out var value) && value is ShelfConnection connection)
         {
-            await Groups.AddToGroupAsync(Context.ConnectionId, ShelfGroup(connection.ShelfId));
+            var tokenHash = await shelves.GetTokenHashNoTrackingAsync(connection.ShelfId, Context.ConnectionAborted);
+            if (!string.IsNullOrWhiteSpace(tokenHash) && HashesEqual(connection.VerifiedTokenHash, tokenHash))
+            {
+                connectionRegistry.Track(connection.ShelfId, Context.ConnectionId);
+                await Groups.AddToGroupAsync(Context.ConnectionId, ShelfGroup(connection.ShelfId));
+                // Re-verify fresh from DB after Track + AddToGroupAsync to close concurrent token-rotation TOCTOU.
+                var latestHash = await shelves.GetTokenHashNoTrackingAsync(connection.ShelfId, Context.ConnectionAborted);
+                if (string.IsNullOrWhiteSpace(latestHash) || !HashesEqual(connection.VerifiedTokenHash, latestHash))
+                {
+                    await EvictCurrentShelfConnectionAsync(connection.ShelfId);
+                }
+            }
+            else
+            {
+                await EvictCurrentShelfConnectionAsync(connection.ShelfId);
+            }
         }
     }
 
@@ -72,10 +88,10 @@ public class ShelfHub(
         if (string.IsNullOrWhiteSpace(shelfId) || shelfId.Length > 32)
             throw new HubException("INVALID_SHELF_ID: ShelfId is required and must not exceed 32 characters.");
 
-        // نفس الرسالة لرف غير موجود أو توكن خطأ حتى لا نكشف وجود الرفوف.
-        var shelf = await shelves.GetByIdAsync(shelfId, Context.ConnectionAborted);
-        if (shelf is null || string.IsNullOrWhiteSpace(hardwareToken)
-            || !TokenHasher.VerifyToken(hardwareToken, shelf.TokenHash))
+        // Uniform error for missing shelf or invalid/missing token to prevent shelf ID enumeration.
+        var tokenHash = await shelves.GetTokenHashNoTrackingAsync(shelfId, Context.ConnectionAborted);
+        if (string.IsNullOrWhiteSpace(tokenHash) || string.IsNullOrWhiteSpace(hardwareToken)
+            || !TokenHasher.VerifyToken(hardwareToken, tokenHash))
             throw new HubException("INVALID_SHELF_TOKEN: Shelf credentials are not valid.");
 
         if (Context.Items.TryGetValue(ShelfConnectionKey, out var previous) && previous is ShelfConnection connection)
@@ -83,8 +99,19 @@ public class ShelfHub(
 
         if (!Context.Items.ContainsKey(ShelfAdminsJoinedKey))
             await Groups.AddToGroupAsync(Context.ConnectionId, ShelfGroup(shelfId));
-        Context.Items[ShelfConnectionKey] = new ShelfConnection(shelfId, shelf.TokenHash);
-        // يرجع LastMovementSequence/NextSequence ليكمل الجهاز التسلسل بعد إعادة التشغيل.
+
+        Context.Items[ShelfConnectionKey] = new ShelfConnection(shelfId, tokenHash);
+        connectionRegistry.Track(shelfId, Context.ConnectionId);
+
+        // Close check-then-join TOCTOU with an AsNoTracking DB read (bypassing EF Identity Map caching).
+        var latestTokenHash = await shelves.GetTokenHashNoTrackingAsync(shelfId, Context.ConnectionAborted);
+        if (string.IsNullOrWhiteSpace(latestTokenHash) || !HashesEqual(tokenHash, latestTokenHash))
+        {
+            await EvictCurrentShelfConnectionAsync(shelfId);
+            throw new HubException("INVALID_SHELF_TOKEN: Shelf credentials are no longer valid.");
+        }
+
+        // Returns LastMovementSequence/NextSequence so the device can resume sequence tracking after reconnect.
         return await shelfService.GetShelfSummaryAsync(shelfId, Context.ConnectionAborted);
     });
 
@@ -92,9 +119,16 @@ public class ShelfHub(
     {
         if (string.IsNullOrWhiteSpace(shelfId)) return;
         await Groups.RemoveFromGroupAsync(Context.ConnectionId, ShelfGroup(shelfId));
+        connectionRegistry.Untrack(shelfId, Context.ConnectionId);
         if (Context.Items.TryGetValue(ShelfConnectionKey, out var value)
             && value is ShelfConnection connection && connection.ShelfId == shelfId)
             Context.Items.Remove(ShelfConnectionKey);
+    }
+
+    public override Task OnDisconnectedAsync(Exception? exception)
+    {
+        connectionRegistry.Untrack(Context.ConnectionId);
+        return base.OnDisconnectedAsync(exception);
     }
 
     public Task<ShelfTelemetryResponse> UpdateShelfTelemetry(UpdateShelfTelemetryRequest request) => ExecuteAsync(async () =>
@@ -117,11 +151,20 @@ public class ShelfHub(
         if (!Context.Items.TryGetValue(ShelfConnectionKey, out var value) || value is not ShelfConnection connection)
             throw new HubException("SHELF_NOT_JOINED: Call JoinShelfGroup before sending shelf commands.");
 
-        var shelf = await shelves.GetByIdAsync(connection.ShelfId, Context.ConnectionAborted);
-        if (shelf is null || string.IsNullOrWhiteSpace(shelf.TokenHash)
-            || !HashesEqual(connection.VerifiedTokenHash, shelf.TokenHash))
+        var tokenHash = await shelves.GetTokenHashNoTrackingAsync(connection.ShelfId, Context.ConnectionAborted);
+        if (string.IsNullOrWhiteSpace(tokenHash) || !HashesEqual(connection.VerifiedTokenHash, tokenHash))
+        {
+            await EvictCurrentShelfConnectionAsync(connection.ShelfId);
             throw new HubException("INVALID_SHELF_TOKEN: Shelf credentials are no longer valid.");
+        }
         return connection;
+    }
+
+    private async Task EvictCurrentShelfConnectionAsync(string shelfId)
+    {
+        Context.Items.Remove(ShelfConnectionKey);
+        connectionRegistry.Untrack(shelfId, Context.ConnectionId);
+        await Groups.RemoveFromGroupAsync(Context.ConnectionId, ShelfGroup(shelfId));
     }
 
     private static bool HashesEqual(string left, string right) =>
@@ -135,7 +178,10 @@ public class ShelfHub(
         }
         catch (AppException exception)
         {
-            throw new HubException($"{exception.ErrorCode}: {exception.Message}");
+            var details = exception.Errors is { Count: > 0 }
+                ? string.Join("; ", exception.Errors.SelectMany(pair => pair.Value).Distinct())
+                : exception.Message;
+            throw new HubException($"{exception.ErrorCode}: {details}");
         }
         catch (FluentValidation.ValidationException exception)
         {

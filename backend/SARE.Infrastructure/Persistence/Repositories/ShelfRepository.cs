@@ -12,6 +12,12 @@ public sealed class ShelfRepository(AppDbContext db) : IShelfRepository
     public Task<Shelf?> GetByIdAsync(string shelfId, CancellationToken ct = default) =>
         db.Shelves.FindAsync([shelfId], ct).AsTask();
 
+    public Task<string?> GetTokenHashNoTrackingAsync(string shelfId, CancellationToken ct = default) =>
+        db.Shelves.AsNoTracking()
+            .Where(s => s.Id == shelfId)
+            .Select(s => s.TokenHash)
+            .FirstOrDefaultAsync(ct);
+
     public async Task AddAsync(Shelf shelf, CancellationToken ct = default)
     {
         db.Shelves.Add(shelf);

@@ -14,5 +14,6 @@ public interface IHardwarePresenceTracker
         HardwareDeviceKind kind,
         IReadOnlyList<T> currentDevices,
         Func<T, string> getId,
-        Func<T, bool> isOnline);
+        Func<T, bool> isOnline,
+        DateTime? sweepStartedAtUtc = null);
 }

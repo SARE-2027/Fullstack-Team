@@ -60,6 +60,7 @@ public sealed class ShelfService(
         var hardwareToken = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32));
         shelf.TokenHash = TokenHasher.HashToken(hardwareToken);
         await shelves.SaveChangesAsync(ct);
+        await notifications.RevokeShelfConnectionsAsync(shelf.Id, ct);
         return new ShelfTokenRotationResponse(shelf.Id, hardwareToken, Now());
     }
 

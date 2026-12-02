@@ -9,7 +9,7 @@ Smart shelves (ESP32 + Load Cell + battery) use the same SHA-256 **Hardware Toke
 
 1. A shelf can be provisioned in two ways:
    - **Manual (`Admin` HTTP):** `POST /api/v1/shelves` (`Admin` policy, returns `201 Created` with `Cache-Control: no-store`).
-   - **Self-provisioning (SignalR):** An `Admin` opens the registration gate via `SetShelfRegistrationOpen(true)`, the shelf invokes `RegisterShelf(request)`, and the `Admin` closes the gate via `SetShelfRegistrationOpen(false)`. The gate uses `IDistributedCache` (`ShelfRegistrationGate`) and is closed by default.
+   - **Self-provisioning (SignalR):** An `Admin` opens the registration gate via `SetShelfRegistrationOpen(true)`, the shelf invokes `RegisterShelf(request)`, and the `Admin` closes the gate via `SetShelfRegistrationOpen(false)`. The gate uses `IDistributedCache` (`ShelfRegistrationGate`), is closed by default, and automatically expires after `15` minutes (`DefaultOpenDuration`) if left open.
 2. The shelf persists `shelfId` and the raw `hardwareToken` locally (the raw token is returned once on creation and stored server-side as a SHA-256 hash only).
 3. On every boot or reconnect, the shelf invokes `JoinShelfGroup(shelfId, hardwareToken)`. The server returns `ShelfSummaryResponse` including **`lastMovementSequence`** and **`nextSequence`** so the device resumes sequencing cleanly without `SEQUENCE_GAP` errors after power loss or restarts.
 
@@ -29,7 +29,7 @@ All commands except `RegisterShelf` require a prior `JoinShelfGroup` on the same
 | `UpdateShelfTelemetry` | `{ currentWeightG?, batteryPct?, swVersion?, status? }` (`status` accepts `Active` or `Disabled` only) | `ShelfTelemetryResponse` (`nextReportIntervalSeconds`: `60` when `batteryPct <= 15` or `Disabled`, else `300`; `hasWeightDrift` when weight diverges from expected stock) |
 | `ReportShelfMovement` | `{ eventId, sequence, weightBeforeG, weightAfterG, isStable, occurredAtUtc }` (`occurredAtUtc` must be UTC ending in `Z`) | `ShelfMovementResult` (`eventId`, `nextSequence`, `movement`, `shelf`) |
 
-> Invalid or rotated credentials fail with `INVALID_SHELF_TOKEN` (same message for unknown shelf IDs to avoid shelf enumeration). Duplicate `eventId` retries are idempotent; out-of-order sequences fail with `SEQUENCE_GAP`.
+> Invalid or rotated credentials fail with `INVALID_SHELF_TOKEN` (same message for unknown shelf IDs to avoid shelf enumeration), and rotating a shelf token immediately evicts active SignalR connections from its broadcast group. Validation errors preserve field-level messages in `HubException`. Duplicate `eventId` retries are idempotent; out-of-order sequences fail with `SEQUENCE_GAP`.
 
 ### Dashboard & Supervisor Subscriptions (JWT)
 
@@ -76,7 +76,7 @@ All commands except `RegisterShelf` require a prior `JoinShelfGroup` on the same
 | Method | Endpoint | Policy / Auth | Description |
 | --- | --- | --- | --- |
 | `POST` | `/api/v1/shelves` | `Admin` | Manually register a shelf (`201 Created`, `Cache-Control: no-store`, broadcasts `ShelfUpdated`) |
-| `POST` | `/api/v1/shelves/{shelfId}/rotate-token` | `Admin` | Rotate a shelf's hardware token (`200 OK`, `Cache-Control: no-store`); immediately revokes the previous token |
+| `POST` | `/api/v1/shelves/{shelfId}/rotate-token` | `Admin` | Rotate a shelf's hardware token (`200 OK`, `Cache-Control: no-store`); immediately revokes the previous token and evicts active SignalR connections from `shelf_{shelfId}` |
 | `PUT` | `/api/v1/shelves/{shelfId}/variant` | `Admin` | Assign/change variant, low-stock threshold, and label (closes previous variant's open movements) |
 | `GET` | `/api/v1/shelves` | `Staff` (`Staff` / `Admin`) | Paged shelf list (`?page=&pageSize=&status=&lowStockOnly=&onlineOnly=&search=`) returning `PagedResponse<ShelfSummaryResponse>` |
 | `GET` | `/api/v1/shelves/{shelfId}` | `Staff` (`Staff` / `Admin`) | Single shelf summary, stock, and health |
