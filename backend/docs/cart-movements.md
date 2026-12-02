@@ -257,10 +257,13 @@ Each movement reply includes item outcomes, pending mass before/after, any
 unconfirmedExitWeightG, decision links and confirmedByCustomer. Item IDs are server IDs.
 
 Checkout/close require an open Verified session, zero Pending, known Inside snapshot
-weights, no unresolved reports and no removal intent. The server enforces these guards;
-clearing a warning in the UI does not clear the backend state. Unconfirmed billed scans
-held outside alone do not block checkout. RemoveSessionItem records intent only;
-CancelItemRemoval clears it; physical Exit or cancellation of a held scan changes billing.
+weights, no unresolved reports, no removal intent, and (once movements have reported
+a scale reading) `basketWeightG` within the summed tolerance range of current `Inside`
+items. Both `CartSummaryResponse.canCheckout` and server close/payment guards enforce
+this exact same rule; clearing a warning in the UI does not clear the backend state.
+Unconfirmed billed scans held outside alone do not block checkout. RemoveSessionItem
+records intent only; CancelItemRemoval clears it; physical Exit or cancellation of a
+held scan changes billing.
 
 ### Invoice amounts
 
@@ -297,11 +300,73 @@ ranges, including signed exits. The device sends the before/after readings and
 stability flag only; there is no client tolerance field or extra fixed gram allowance.
 Unknown grams retain pendingWeightUncertaintyG; see the
 [weight/recount contract](cart-staff-audit.md). A known movement does not silently
-clear an older small Pending balance. If an exit exhausts the estimated Pending
-and no exit question remains, the final measured weight must still fit the known
-Inside contents. Any positive excess beyond their weight range remains Pending:
-the server re-estimates its mass from the current reading instead of hiding it
-by marking the basket Verified. No item count or invoice charge is added.
+clear an older small Pending balance.
+
+### Bounded-Error 1D Interval Observer (Scale-Conservation Update)
+
+**Why we use a 1D Interval Observer (set-membership / bounded-error Kalman update):**
+Unlike a probabilistic Gaussian Kalman filter, supermarket packaging tolerances are hard
+worst-case bounds (`±p%` per unit). Relying on per-movement deltas (`After - Before`)
+alone preserves exact `0g` uncertainty when an unknown item enters by itself, but causes
+`pendingWeightUncertaintyG` to grow monotonically as heavy billed items enter and later
+exit (drift). Relying on the total scale reading alone would lose that `0g` standalone
+precision. Fusing both via **interval intersection** — prediction from deltas plus a
+measurement update from absolute scale mass — guarantees zero drift from exited items
+without sacrificing standalone delta accuracy.
+
+**When it runs:** Inside `RefreshBasketState` after every movement and exit settlement,
+**only when no open exit question exists** (while an exit question is open, `Inside`
+still contains items that may already have left the scale).
+
+**Equations (`O = basketWeightG`, `[R_min, R_max]` = summed tolerance range of current `Inside` items):**
+1. **Known-exit zero inflation (`SettleExit`):** A fully identified invoice-only exit
+   (`IsKnownInvoiceExit == true`, `pendingPart == 0`) consumes zero Pending mass and adds
+   `0g` to `pendingWeightUncertaintyG`. Mixed or blind exits (`pendingPart > 0` or
+   unidentified invoice exit) conservatively add the exited items' tolerance range as a
+   temporary prediction bound so the true unknown weight is never dropped before the
+   measurement update runs.
+2. **Underweight guard (`O < R_min`):** Physically impossible for any non-negative unknown
+   mass (`W_known + W_unknown >= R_min > O`). Immediately freezes the session into
+   `NeedsStaff` (`BASKET_WEIGHT_MISMATCH`) instead of marking an underweight cart `Verified`.
+3. **Interval intersection (when `pendingWeightG > 0`):**
+   - Delta prediction interval: `I_delta = [max(0, P - Unc), P + Unc]`
+   - Absolute scale conservation interval (`W_unknown = O - W_known`): `I_scale = [max(0, O - R_max), O - R_min]`
+   - Intersection: `low = max(deltaMin, scaleMin)`, `high = min(deltaMax, scaleMax)`
+   - **Empty intersection (`low > high`):** Physical contradiction between movement history
+     and the current scale → freezes into `NeedsStaff` (`BASKET_WEIGHT_MISMATCH`).
+   - **Zero collapse (`low == 0 && high == 0`):** Scale proves zero unknown mass remains →
+     sets `pendingWeightG = 0`, `pendingWeightUncertaintyG = 0`, and restores `Verified`.
+   - **Tightened interval (`high > 0` and `low > deltaMin || high < deltaMax`):** Only when
+     the absolute scale strictly narrows at least one bound does the observer re-center via
+     ceiling midpoint `pendingWeightG = (low + high + 1) / 2` (so `[0, 1]` never rounds down
+     to `0`) and `pendingWeightUncertaintyG = max(pendingWeightG - low, high - pendingWeightG)`.
+     When both bounds already match (`low == deltaMin && high == deltaMax`), the nominal delta
+     point estimate is preserved unchanged.
+4. **Overweight guard (when `pendingWeightG == 0` and `O > R_max`):** Re-estimates Pending
+   from `O - knownWeight` (`UNIDENTIFIED_WEIGHT`) so remaining unknown mass is never hidden.
+
+**Worked scenarios:**
+- **Standalone entry + blind exit self-correction:** Sugar (`1000g ± 3%`, actual `1030g`)
+  enters alone (`Pending = 0 ± 0g`); unknown chocolate (`100g`) enters alone (`Pending = 100 ± 0g`).
+  Shopper removes sugar blindly (`1130g → 100g`) and selects Sugar. `SettleExit` deducts the
+  `30g` nominal delta (`70g`) and adds the temporary `±30g` prediction bound (`[40..100]`).
+  `RefreshBasketState` intersects `[40..100]` with `I_scale = [100..100]` (empty invoice, `100g`
+  on scale) and immediately recovers the exact **`Pending = 100g ± 0g`**.
+- **Simultaneous entry + known exit uncertainty collapse:** Sugar (`1030g`) + unknown (`100g`)
+  enter together (`Pending = 130 ± 30g`, `[100..160]`). Sugar later exits (`1130g → 100g`).
+  `SettleExit` adds `0g` uncertainty (`IsKnownInvoiceExit`), and `RefreshBasketState` intersects
+  `[100..160]` with `I_scale = [100..100]`, collapsing stale sugar uncertainty to **`Pending = 100g ± 0g`**.
+- **Emptied cart auto-recovery:** Sugar (`1030g`) + unknown (`100g`) enter (`130 ± 30g`);
+  unknown `100g` exits (`Pending = 30 ± 30g`, `[0..60]` while sugar remains inside); sugar
+  `1030g` then exits (`O = 0g`, empty invoice). Intersecting `[0..60]` with `I_scale = [0..0]`
+  yields `[0..0]`, clearing `Pending = 0` and returning the empty cart to **`Verified`** without staff.
+- **Standalone precision preserved:** Sugar (`1000g ± 3%`) enters alone (`1000g`), then unknown
+  (`50g`) enters alone (`1050g`). Intersecting `I_delta = [50..50]` with `I_scale = [20..80]`
+  preserves exact **`Pending = 50g ± 0g`**.
+- **Underweight checkout prevention:** If scale reads `0g` while billed `A (100g, [97..103])`
+  remains inside, `O (0) < R_min (97)` immediately triggers **`NeedsStaff` (`BASKET_WEIGHT_MISMATCH`)**
+  and `canCheckout` remains `false`.
+
 Real sensors and model confidence need calibration;
 matching weight is not proof of SKU identity, and model score is not a probability guarantee.
 

@@ -1,5 +1,6 @@
 using FluentValidation;
 using SARE.Application.DTOs.Cart;
+using SARE.Domain.Enums;
 
 namespace SARE.Application.Validators.Cart;
 
@@ -13,6 +14,8 @@ public class CloseSessionRequestValidator : AbstractValidator<CloseSessionReques
 
         RuleFor(x => x.Reason)
             .IsInEnum().WithMessage("Invalid session close reason.")
+            .Must(reason => reason != CloseReason.Paid)
+            .WithMessage("Manual session close cannot use the 'Paid' reason; complete a payment instead.")
             .When(x => x.Reason.HasValue);
     }
 }

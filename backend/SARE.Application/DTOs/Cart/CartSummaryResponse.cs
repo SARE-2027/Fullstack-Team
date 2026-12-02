@@ -1,5 +1,6 @@
 using System.Globalization;
 using SARE.Application.DTOs.Payments;
+using SARE.Application.Services;
 using SARE.Domain.Enums;
 
 namespace SARE.Application.DTOs.Cart;
@@ -43,7 +44,11 @@ public record CartSummaryResponse(
         .Sum(movement => (long)(movement.UnconfirmedExitWeightG ?? 0));
     public bool CanCheckout => Status == "open" && BasketState == BasketState.Verified
         && PendingWeightG == 0 && ExpectedBasketWeightG.HasValue && PendingMovements.Count == 0
-        && Items.All(item => !item.RemovalRequestedAt.HasValue);
+        && Items.All(item => !item.RemovalRequestedAt.HasValue)
+        && (LastMovementSequence == 0 || !BasketWeightG.HasValue
+            || CartWeightPolicy.Sum(Items.Where(item => item.BasketPresence == BasketPresence.Inside)
+                .Select(item => CartWeightRange.For(item.ExpectedWeightG, item.WeightTolerancePercent)))
+                .Contains(BasketWeightG.Value));
     public SessionPaymentSummaryDto? ActivePayment { get; init; }
     public SessionPaymentSummaryDto? LastPayment { get; init; }
 }

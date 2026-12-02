@@ -77,7 +77,7 @@ public sealed partial class CartMovementService(
             // هذا وزن مُشاهد، وليس دليلًا أن كل القطع اتقبلت في الفاتورة.
             session.BasketWeightG = movement.WeightAfterG;
         }
-        ResolveExitQueue(session, unresolved, invoiceItems, movement);
+        ResolveExitQueue(session, unresolved, invoiceItems, movement, UtcNow());
         // تسجيل الحركة المقبولة أو المحتاجة مراجعة يستهلك رقم الرسالة مرة واحدة.
         session.LastMovementSequence = request.Sequence;
         // نحسب الإجمالي من البنود النشطة؛ الأسعار القديمة لا تتغير مع الكتالوج.
@@ -154,8 +154,8 @@ public sealed partial class CartMovementService(
         else
         {
             decision.ConfirmedByCustomer = true;
-            SettleExit(session, report, selected, unresolved, decision, "SETTLED_BY_CUSTOMER");
-            ResolveExitQueue(session, unresolved, invoice, decision, allowUniqueWithPending: true);
+            SettleExit(session, report, selected, unresolved, decision, "SETTLED_BY_CUSTOMER", now);
+            ResolveExitQueue(session, unresolved, invoice, decision, now, allowUniqueWithPending: true);
             decision.ReasonCode ??= "SETTLED_BY_CUSTOMER";
         }
         session.TotalMinor = checked((int)invoice.Where(item => item.RemovedAt == null).Sum(item => (long)item.UnitPriceMinor));

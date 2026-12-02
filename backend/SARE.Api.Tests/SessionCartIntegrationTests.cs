@@ -24,6 +24,7 @@ public sealed class SessionCartIntegrationTests : IAsyncLifetime
     private const string CartId = "C-TEST";
     private const string CartToken = "test-device-secret";
     private readonly Guid _userId = Guid.NewGuid();
+    private readonly Guid _adminId = Guid.NewGuid();
     private readonly Guid _variantId = Guid.NewGuid();
     private readonly Guid _productId = Guid.NewGuid();
 
@@ -31,12 +32,14 @@ public sealed class SessionCartIntegrationTests : IAsyncLifetime
     {
         _client = _factory.CreateClient();
         _client.DefaultRequestHeaders.Add("X-Cart-Token", CartToken);
-        _client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", _factory.CreateToken(UserRoles.Admin));
+        _client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", _factory.CreateToken(UserRoles.Admin, subject: _adminId.ToString()));
         await _factory.InDatabaseAsync(async db =>
         {
             await db.Database.EnsureCreatedAsync();
             db.Carts.Add(new SARE.Domain.Cart.Cart { Id = CartId, TokenHash = TokenHasher.HashToken(CartToken), BatteryPct = 90 });
-            db.Users.Add(new User { Id = _userId, Name = "Customer", UserName = "customer", NfcUid = "NFC-TEST" });
+            db.Users.AddRange(
+                new User { Id = _userId, Name = "Customer", UserName = "customer", NfcUid = "NFC-TEST" },
+                new User { Id = _adminId, Name = "Admin", UserName = "admin" });
             var category = new Category { Id = Guid.NewGuid(), NameAr = "تصنيف", NameEn = "Category" };
             var product = new Product
             {
@@ -115,7 +118,7 @@ public sealed class SessionCartIntegrationTests : IAsyncLifetime
         }
         var joined = await hub.InvokeAsync<CartSummaryResponse?>("JoinCartGroup", CartId, CartToken);
         Assert.Equal(expected, JsonSerializer.Serialize(joined));
-        _client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", _factory.CreateToken("Admin"));
+        _client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", _factory.CreateToken("Admin", subject: _adminId.ToString()));
         var all = (await _client.GetFromJsonAsync<PagedResponse<CartSummaryResponse>>("/api/v1/sessions"))!;
         Assert.Equal(1, all.TotalCount);
         Assert.Equal(expected, JsonSerializer.Serialize(Assert.Single(all.Items)));
@@ -124,12 +127,13 @@ public sealed class SessionCartIntegrationTests : IAsyncLifetime
         Assert.Equal(HttpStatusCode.OK, retry.StatusCode);
         Assert.Equal(expected, JsonSerializer.Serialize((await retry.Content.ReadFromJsonAsync<CartMovementResult>())!.Session));
 
+        // Even if the request body tries to pass another user's ClosedByUserId, the server binds it from JWT.
         var closeResponse = await _client.PostAsJsonAsync($"/api/v1/sessions/{started.SessionId}/close",
             new CloseSessionRequest(_userId, CloseReason.StaffClosed));
         Assert.Equal(HttpStatusCode.OK, closeResponse.StatusCode);
         var closed = (await closeResponse.Content.ReadFromJsonAsync<CartSummaryResponse>())!;
         Assert.Equal("closed", closed.Status);
-        Assert.Equal(_userId, closed.ClosedByUserId);
+        Assert.Equal(_adminId, closed.ClosedByUserId);
         Assert.Equal(JsonSerializer.Serialize(closed), JsonSerializer.Serialize(await ReadUpdateAsync(updates)));
         var closedRetry = await _client.PostAsJsonAsync($"/api/v1/sessions/{started.SessionId}/movements", request);
         Assert.Equal(HttpStatusCode.OK, closedRetry.StatusCode);
@@ -182,7 +186,7 @@ public sealed class SessionCartIntegrationTests : IAsyncLifetime
         var closed = sessions.Single(session => session.SessionId == first.SessionId);
         Assert.Equal("abandoned", closed.Status);
         Assert.Equal("abandoned", closed.CloseReason);
-        Assert.Equal(_userId, closed.ClosedByUserId);
+        Assert.Equal(_adminId, closed.ClosedByUserId);
         Assert.NotNull(closed.ClosedAt);
         Assert.Equal("Customer", closed.UserName);
         Assert.Equal(100, closed.TotalMinor);
@@ -612,6 +616,28 @@ public sealed class SessionCartIntegrationTests : IAsyncLifetime
             Assert.Equal(CartStatus.Active, (await db.Carts.SingleAsync()).Status);
         });
         Assert.Equal(HttpStatusCode.OK, (await _client.PostAsJsonAsync($"/api/v1/sessions/{session.SessionId}/close", new CloseSessionRequest())).StatusCode);
+    }
+
+    [Fact]
+    public async Task ManualCloseRejectsPaidReasonAndOverridesSpoofedClosedByUserIdFromJwt()
+    {
+        var session = await StartAsync(new StartSessionRequest(CartId));
+
+        // Manual close must NEVER allow marking an unpaid session as CloseReason.Paid.
+        var paidAttempt = await _client.PostAsJsonAsync(
+            $"/api/v1/sessions/{session.SessionId}/close",
+            new CloseSessionRequest(ClosedByUserId: _userId, Reason: CloseReason.Paid));
+        Assert.Equal(HttpStatusCode.BadRequest, paidAttempt.StatusCode);
+
+        // Spoofed ClosedByUserId in body is ignored; JWT subject (_adminId) is recorded instead.
+        var validClose = await _client.PostAsJsonAsync(
+            $"/api/v1/sessions/{session.SessionId}/close",
+            new CloseSessionRequest(ClosedByUserId: _userId, Reason: CloseReason.StaffClosed));
+        Assert.Equal(HttpStatusCode.OK, validClose.StatusCode);
+        var closed = (await validClose.Content.ReadFromJsonAsync<CartSummaryResponse>())!;
+        Assert.Equal("closed", closed.Status);
+        Assert.Equal("staff_closed", closed.CloseReason);
+        Assert.Equal(_adminId, closed.ClosedByUserId);
     }
 
     private async Task<CartSummaryResponse> StartAsync(StartSessionRequest request)

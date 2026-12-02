@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using SARE.Api.Authorization;
 using SARE.Application.Common.DTOs;
+using SARE.Application.Common.Exceptions;
 using SARE.Application.Common.Interfaces;
 using SARE.Application.DTOs.Cart;
 
@@ -42,8 +43,15 @@ public sealed class SessionsController(
     public async Task<IActionResult> CloseSession(
         Guid id,
         [FromBody] CloseSessionRequest? request,
-        CancellationToken ct) =>
-        Ok(await sessionService.CloseSessionAsync(id, request, ct));
+        CancellationToken ct)
+    {
+        if (currentUser.UserId is not { } actorUserId || actorUserId == Guid.Empty)
+            throw new UnauthorizedException("An identifiable user is required to close a session.");
+
+        // Always bind ClosedByUserId from the authenticated JWT rather than trusting the request body.
+        var effectiveRequest = (request ?? new CloseSessionRequest()) with { ClosedByUserId = actorUserId };
+        return Ok(await sessionService.CloseSessionAsync(id, effectiveRequest, ct));
+    }
 
     [HttpPost("{sessionId:guid}/checkout")]
     [Authorize(Policy = AuthorizationPolicies.Admin)]

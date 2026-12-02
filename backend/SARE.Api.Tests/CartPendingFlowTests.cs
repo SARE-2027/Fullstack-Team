@@ -1027,6 +1027,124 @@ public sealed class CartPendingFlowTests : IAsyncLifetime
         Assert.False(result.Session.CanCheckout);
     }
 
+    [Fact]
+    public async Task IntervalObserverRecoversExactPendingAfterStandaloneEntryAndBlindExit()
+    {
+        await _factory.InDatabaseAsync(async db =>
+        {
+            (await db.Products.SingleAsync()).WeightTolerancePercent = 3m;
+            await db.SaveChangesAsync();
+        });
+
+        // 1. MILK (1000g +-3% => [970..1030], actual 1030g) enters alone -> Verified, Unc=0
+        var first = await ReportAsync([Enter("MILK")], new(0, 1030, true));
+        Assert.Equal(BasketState.Verified, first.Session.BasketState);
+        var milkId = Assert.Single(first.Session.Items).Id;
+
+        // 2. Unknown 100g enters alone -> Pending=100, Unc=0
+        var second = await ReportAsync([Enter(null)], new(1030, 1130, true));
+        Assert.Equal(100, second.Session.PendingWeightG);
+        Assert.Equal(0, second.Session.PendingWeightUncertaintyG);
+
+        // 3. MILK (1030g) leaves blindly -> shopper confirms MILK.
+        // SettleExit temporarily predicts 70 +- 30 ([40..100]), then Interval Observer intersects with I_scale=[100..100].
+        var blindExit = await ReportAsync([Exit(null)], new(1130, 100, true));
+        var settled = await _cart.InvokeAsync<CartMovementResult>("ConfirmExitChoice", _session,
+            await ChoiceAsync(blindExit.Movement.MovementId, [milkId]));
+        Assert.Empty(settled.Session.Items);
+        Assert.Equal(BasketState.Pending, settled.Session.BasketState);
+        Assert.Equal(100, settled.Session.PendingWeightG);
+        Assert.Equal(0, settled.Session.PendingWeightUncertaintyG);
+    }
+
+    [Fact]
+    public async Task IntervalObserverCollapsesUncertaintyWhenHeavyItemExitsAndAutoClearsEmptyCart()
+    {
+        await _factory.InDatabaseAsync(async db =>
+        {
+            (await db.Products.SingleAsync()).WeightTolerancePercent = 3m;
+            await db.SaveChangesAsync();
+        });
+
+        // 1. MILK (actual 1030g) + unknown 100g enter together -> Pending=130 +- 30 ([100..160])
+        var entered = await ReportAsync([Enter("MILK"), Enter(null)], new(0, 1130, true));
+        Assert.Equal(130, entered.Session.PendingWeightG);
+        Assert.Equal(30, entered.Session.PendingWeightUncertaintyG);
+
+        // 2. Known MILK (1030g) exits -> scale reads 100g with empty invoice -> collapses directly to 100 +- 0 (not 130 +- 60!)
+        var milkExited = await ReportAsync([Exit("MILK")], new(1130, 100, true));
+        Assert.Empty(milkExited.Session.Items);
+        Assert.Equal(BasketState.Pending, milkExited.Session.BasketState);
+        Assert.Equal(100, milkExited.Session.PendingWeightG);
+        Assert.Equal(0, milkExited.Session.PendingWeightUncertaintyG);
+
+        // 3. Repeat with emptied 0g cart: MILK (1030g) + unknown (100g), unknown exits (Pending=30+-30), then MILK exits (0g) -> Verified!
+        await ReportAsync([Exit(null)], new(100, 0, true)); // clear basket
+        await ReportAsync([Enter("MILK"), Enter(null)], new(0, 1130, true));
+        var unknownOut = await ReportAsync([Exit(null)], new(1130, 1030, true));
+        Assert.Equal(30, unknownOut.Session.PendingWeightG);
+        Assert.Equal(30, unknownOut.Session.PendingWeightUncertaintyG);
+
+        var milkOut = await ReportAsync([Exit("MILK")], new(1030, 0, true));
+        Assert.Empty(milkOut.Session.Items);
+        Assert.Equal(0, milkOut.Session.PendingWeightG);
+        Assert.Equal(0, milkOut.Session.PendingWeightUncertaintyG);
+        Assert.Equal(BasketState.Verified, milkOut.Session.BasketState);
+        Assert.True(milkOut.Session.CanCheckout);
+    }
+
+    [Fact]
+    public async Task IntervalObserverPreventsUncertaintyInflationFromAllowingUnderweightVerifiedBasket()
+    {
+        await _factory.InDatabaseAsync(async db =>
+        {
+            (await db.Products.SingleAsync()).WeightTolerancePercent = 3m;
+            await db.SaveChangesAsync();
+        });
+
+        // Enter MILK1 + 100g unknown, MILK2 + 100g unknown, then exit both MILKs cleanly.
+        await ReportAsync([Enter("MILK"), Enter(null)], new(0, 1100, true));
+        await ReportAsync([Enter("MILK"), Enter(null)], new(1100, 2200, true));
+        await ReportAsync([Exit("MILK")], new(2200, 1200, true));
+        var afterExits = await ReportAsync([Exit("MILK")], new(1200, 200, true));
+        // Previously Unc inflated to 120g; Interval Observer collapses it to exact 200 +- 0g!
+        Assert.Equal(200, afterExits.Session.PendingWeightG);
+        Assert.Equal(0, afterExits.Session.PendingWeightUncertaintyG);
+
+        // Enter A (100g +- 3g), then blind exit all 300g (scale -> 0g).
+        var withA = await ReportAsync([Enter("A")], new(200, 300, true));
+        var aId = Assert.Single(withA.Session.Items).Id;
+        var blindAll = await ReportAsync([Exit(null)], new(300, 0, true));
+
+        // Because Unc is 0 (not 120), Pending-only [] is IMPOSSIBLE -> only [A + 200g Pending] is offered!
+        var onlyChoice = Assert.Single(blindAll.Session.ExitChoices);
+        Assert.Equal([aId], onlyChoice.SessionItemIds);
+        Assert.Equal(200, onlyChoice.PendingWeightG);
+
+        // Confirming [A] cleanly settles the cart to Verified with 0 items and 0 Pending.
+        var confirmed = await _cart.InvokeAsync<CartMovementResult>("ConfirmExitChoice", _session,
+            await ChoiceAsync(blindAll.Movement.MovementId, [aId]));
+        Assert.Empty(confirmed.Session.Items);
+        Assert.Equal(0, confirmed.Session.PendingWeightG);
+        Assert.Equal(BasketState.Verified, confirmed.Session.BasketState);
+        Assert.True(confirmed.Session.CanCheckout);
+
+        // Direct CanCheckout guard check: underweight BasketWeightG with billed Inside item => CanCheckout == false
+        var underweightSummary = new CartSummaryResponse(
+            Guid.NewGuid(), CartId, null, null, "open", 1000, 1, DateTime.UtcNow,
+            [new SessionItemDto(aId, Guid.NewGuid(), Guid.NewGuid(), "A", "أ", "A", null, 1000, 100, CartItemSource.Vision, DateTime.UtcNow)
+            {
+                BasketPresence = BasketPresence.Inside, WeightTolerancePercent = 3m
+            }])
+        {
+            LastMovementSequence = 5,
+            BasketWeightG = 0,
+            BasketState = BasketState.Verified,
+            PendingWeightG = 0
+        };
+        Assert.False(underweightSummary.CanCheckout);
+    }
+
     private async Task<CartMovementRequest> RequestAsync(IReadOnlyList<CartMovementItemRequest> items, BasketWeightDto? weight = null)
     {
         var state = await SnapshotAsync();

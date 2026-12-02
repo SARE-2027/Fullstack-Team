@@ -32,7 +32,7 @@ in `session` when present. Device credentials permit access to that cart only vi
 | --- | --- | --- | --- |
 | `GET` | `/api/v1/sessions` | `Staff` (`Staff` / `Admin`) | Paginated sessions (`?status=&cartId=&basketState=&page=1&pageSize=20`), `open` first then newest |
 | `GET` | `/api/v1/sessions/{id}` | `Staff` (`Staff` / `Admin`) | Read one session summary with active items and audit state |
-| `POST` | `/api/v1/sessions/{id}/close` | `Staff` (`Staff` / `Admin`) | Close or abandon an open session |
+| `POST` | `/api/v1/sessions/{id}/close` | `Staff` (`Staff` / `Admin`) | Close or abandon an open session (`closedByUserId` is always derived from the authenticated JWT; `CloseReason.Paid` is rejected with `400` and reserved for completed payment settlement) |
 | `POST` | `/api/v1/sessions/{sessionId}/staff-request` | `Staff` (`Staff` / `Admin`) | Freeze session for staff review (`NeedsStaff`) |
 | `POST` | `/api/v1/sessions/{sessionId}/audit/start` | `Staff` (`Staff` / `Admin`) | Start a live staff recount draft (`Auditing`) |
 | `POST` | `/api/v1/sessions/{sessionId}/audit/remove-item` | `Staff` (`Staff` / `Admin`) | Remove a mistaken scan from the active audit draft |
@@ -58,7 +58,10 @@ Each session contains:
 Pending is aggregate unknown mass, not a list/count of products. Exit choices contain
 `sessionItemIds`, `invoiceWeightG`, and `pendingWeightG`; see the movement contract for
 selection and mixed-exit cases. No clarification-item collection or special scan flow
-is part of the session response. The server enforces the same checkout guards as CanCheckout.
+is part of the session response. Both `canCheckout` and the server close/payment guards
+enforce the exact same requirements, including verifying that `basketWeightG` falls
+within the summed tolerance range of current `Inside` items once movements have reported
+a scale reading.
 
 `currentExitMovementId` is the FIFO head. `exitChoices` contains that question's
 choices only; later exits remain in pendingMovements. `unconfirmedExitWeightG` on

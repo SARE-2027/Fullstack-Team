@@ -7,7 +7,7 @@ namespace SARE.Application.Services;
 public sealed partial class CartMovementService
 {
     private static void ResolveExitQueue(Session session, List<CartMovement> reports,
-        List<SessionItem> invoice, CartMovement decision, bool allowUniqueWithPending = false)
+        List<SessionItem> invoice, CartMovement decision, DateTime now, bool allowUniqueWithPending = false)
     {
         while (session.BasketState != BasketState.NeedsStaff && CartExitQueue.First(reports) is { } head)
         {
@@ -15,7 +15,7 @@ public sealed partial class CartMovementService
             var selected = matches.Choices.Count == 1
                 ? invoice.Where(item => matches.Choices[0].SessionItemIds.Contains(item.Id)).ToList() : [];
             if (matches.PendingOnly)
-                SettleExit(session, head, [], reports, decision, "PENDING_WEIGHT_REMOVED");
+                SettleExit(session, head, [], reports, decision, "PENDING_WEIGHT_REMOVED", now);
             else if (matches.Complete && matches.Choices.Count == 1
                 && (head.ExitPendingWeightG == 0 || allowUniqueWithPending
                     || head.UnconfirmedExitWeightG!.Value > (long)head.ExitPendingWeightG
@@ -23,33 +23,37 @@ public sealed partial class CartMovementService
                         && CartExitQueue.IsKnownInvoiceExit(selected, head)))
             {
                 // نحسم التفسير الوحيد المسموح الآن، وبنفس ترتيب الطابور.
-                SettleExit(session, head, selected, reports, decision, "UNIQUE_WEIGHT_MATCH");
+                SettleExit(session, head, selected, reports, decision, "UNIQUE_WEIGHT_MATCH", now);
             }
             else
             {
                 if (matches.Complete && matches.Choices.Count == 0)
                 {
                     session.BasketState = BasketState.NeedsStaff;
+                    session.StaffRequestedAt ??= now;
                     session.StaffRequestReason = decision.ReasonCode = head.ReasonCode = "NO_EXIT_MATCH";
                 }
                 break; // ننتظر إجابة أول سؤال فقط؛ لا نحسم سؤالًا متأخرًا قبله.
             }
         }
-        RefreshBasketState(session, reports, invoice, decision);
+        RefreshBasketState(session, reports, invoice, decision, now);
     }
 
     private static void SettleExit(Session session, CartMovement report, IReadOnlyList<SessionItem> selected,
-        List<CartMovement> reports, CartMovement decision, string reason)
+        List<CartMovement> reports, CartMovement decision, string reason, DateTime now)
     {
         var invoiceWeight = selected.Sum(item => (long)item.ExpectedWeightG!.Value);
+        var isKnownInvoiceExit = CartExitQueue.IsKnownInvoiceExit(selected, report);
         var pendingPart = CartExitQueue.PendingPart(selected, report);
         var range = CartWeightPolicy.Sum(selected.Select(CartMovementProcessor.UnitRange));
-        var uncertainty = report.ExitWeightUncertaintyG
-            + (int)Math.Max(Math.Abs(range.Min - invoiceWeight), Math.Abs(range.Max - invoiceWeight));
+        // A fully identified invoice-only exit consumes zero Pending mass, so it must not inflate Pending uncertainty.
+        var uncertainty = isKnownInvoiceExit ? 0
+            : report.ExitWeightUncertaintyG
+                + (int)Math.Max(Math.Abs(range.Min - invoiceWeight), Math.Abs(range.Max - invoiceWeight));
 
         foreach (var item in selected)
         {
-            CartMovementProcessor.RemoveUnit(item);
+            CartMovementProcessor.RemoveUnit(item, now);
             decision.Items.Add(new CartMovementItem
             {
                 Id = Guid.NewGuid(), MovementId = decision.Id, Position = decision.Items.Count,
@@ -83,17 +87,55 @@ public sealed partial class CartMovementService
     }
 
     private static void RefreshBasketState(Session session, List<CartMovement> reports,
-        IReadOnlyList<SessionItem> invoice, CartMovement decision)
+        IReadOnlyList<SessionItem> invoice, CartMovement decision, DateTime now)
     {
         if (session.BasketState == BasketState.NeedsStaff) return;
-        session.BasketState = session.PendingWeightG > 0 || reports.Any(CartExitQueue.IsOpen)
-            ? BasketState.Pending : BasketState.Verified;
-        if (session.BasketState != BasketState.Verified) return;
+
+        var hasOpenExit = reports.Any(CartExitQueue.IsOpen);
         var inside = invoice.Where(item => item.RemovedAt == null && item.BasketPresence == BasketPresence.Inside).ToList();
-        if (session.BasketWeightG is { } observed && inside.All(item => item.ExpectedWeightG.HasValue))
+
+        // 1D Interval Observer (bounded-error Kalman measurement update):
+        // When no exit question is open, BasketWeightG strictly obeys O = W_known + W_unknown.
+        // Intersecting the cumulative delta interval I_delta with the absolute scale interval I_scale
+        // eliminates stale uncertainty from exited items and catches underweight/contradictory baskets immediately.
+        if (!hasOpenExit && session.BasketWeightG is { } observed && inside.All(item => item.ExpectedWeightG.HasValue))
         {
             var range = CartWeightPolicy.Sum(inside.Select(CartMovementProcessor.UnitRange));
-            if (observed > range.Max)
+            if (observed < range.Min)
+            {
+                session.BasketState = BasketState.NeedsStaff;
+                session.StaffRequestedAt ??= now;
+                session.StaffRequestReason = decision.ReasonCode = "BASKET_WEIGHT_MISMATCH";
+                return;
+            }
+
+            if (session.PendingWeightG > 0)
+            {
+                var deltaMin = Math.Max(0L, (long)session.PendingWeightG - session.PendingWeightUncertaintyG);
+                var deltaMax = (long)session.PendingWeightG + session.PendingWeightUncertaintyG;
+                var scaleMin = Math.Max(0L, observed - range.Max);
+                var scaleMax = observed - range.Min;
+
+                var low = Math.Max(deltaMin, scaleMin);
+                var high = Math.Min(deltaMax, scaleMax);
+                if (low > high)
+                {
+                    session.BasketState = BasketState.NeedsStaff;
+                    session.StaffRequestedAt ??= now;
+                    session.StaffRequestReason = decision.ReasonCode = "BASKET_WEIGHT_MISMATCH";
+                    return;
+                }
+
+                // Only re-center when the absolute scale actually tightens the delta interval
+                // (preserving the nominal delta point estimate when both bounds already match).
+                if (low > deltaMin || high < deltaMax)
+                {
+                    session.PendingWeightG = (int)((low + high + 1) / 2);
+                    session.PendingWeightUncertaintyG = session.PendingWeightG == 0 ? 0
+                        : (int)Math.Min(1_000_000L, Math.Max(session.PendingWeightG - low, high - session.PendingWeightG));
+                }
+            }
+            else if (observed > range.Max)
             {
                 // نفاد التقدير لا يمحو كتلة ما زالت على الميزان؛ نثبت المتبقي كمعلق دون عدد أو سعر.
                 var knownWeight = inside.Sum(item => (long)item.ExpectedWeightG!.Value);
@@ -104,6 +146,11 @@ public sealed partial class CartMovementService
                 return;
             }
         }
+
+        session.BasketState = session.PendingWeightG > 0 || hasOpenExit
+            ? BasketState.Pending : BasketState.Verified;
+        if (session.BasketState != BasketState.Verified) return;
+
         foreach (var report in reports.Where(item => item.Status == CartMovementStatus.NeedsConfirmation))
         {
             CancelUnresolved(report, "RESOLVED_BY_EXIT");

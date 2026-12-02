@@ -139,6 +139,10 @@ public class SessionService(
             if (!valResult.IsValid)
                 throw new ValidationException(valResult.Errors);
         }
+        if (request?.Reason == CloseReason.Paid)
+            throw new BusinessRuleException(
+                "Manual session close cannot use the 'Paid' reason; complete a payment instead.",
+                "MANUAL_PAID_CLOSE_FORBIDDEN");
 
         // 1. Load session for update; total is computed from saved line-item prices
         var session = await sessions.GetByIdAsync(sessionId, ct);

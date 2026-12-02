@@ -21,6 +21,7 @@ public sealed class CartHubCommandsTests : IAsyncLifetime
     private const string CartId = "SOCKET-CART";
     private const string OtherCartId = "OTHER-CART";
     private const string Token = "socket-device-secret";
+    private readonly Guid _adminId = Guid.NewGuid();
     private readonly CatalogApiFactory _factory = new();
     private HttpClient _client = null!;
 
@@ -28,10 +29,11 @@ public sealed class CartHubCommandsTests : IAsyncLifetime
     {
         _client = _factory.CreateClient();
         _client.DefaultRequestHeaders.Add("X-Cart-Token", Token);
-        _client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", _factory.CreateToken(UserRoles.Admin));
+        _client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", _factory.CreateToken(UserRoles.Admin, subject: _adminId.ToString()));
         await _factory.InDatabaseAsync(async db =>
         {
             await db.Database.EnsureCreatedAsync();
+            db.Users.Add(new User { Id = _adminId, Name = "Admin", UserName = "admin" });
             db.Carts.AddRange(
                 new Domain.Cart.Cart { Id = CartId, TokenHash = TokenHasher.HashToken(Token), BatteryPct = 90 },
                 new Domain.Cart.Cart { Id = OtherCartId, TokenHash = TokenHasher.HashToken(Token), BatteryPct = 90 });
