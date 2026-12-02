@@ -199,20 +199,11 @@ public class CartService(
         return summary;
     }
 
-    public async Task<CartDashboardSummaryResponse> GetDashboardSummaryAsync(CancellationToken cancellationToken = default)
-    {
-        var carts = await GetCartsAsync(cancellationToken);
-        var active = carts.Count(c => c.Status == "active");
-        var disabled = carts.Count - active;
-        var online = carts.Count(c => c.IsOnline);
-        var offline = carts.Count - online;
-        var inUse = carts.Count(c => c.HasActiveSession);
-        var idle = carts.Count - inUse;
-        var lowBattery = carts.Count(c => c.IsLowBattery);
-
-        return new CartDashboardSummaryResponse(
-            carts.Count, active, disabled, online, offline, inUse, idle, lowBattery);
-    }
+    public Task<CartDashboardSummaryResponse> GetDashboardSummaryAsync(CancellationToken cancellationToken = default) =>
+        cartRepository.GetDashboardSummaryAsync(
+            CartFleetRules.OnlineCutoff(UtcNow()),
+            CartFleetRules.LowBatteryThresholdPct,
+            cancellationToken);
 
     public async Task<CheckoutResponseDto> CheckoutSessionAsync(Guid sessionId, CancellationToken cancellationToken = default)
     {

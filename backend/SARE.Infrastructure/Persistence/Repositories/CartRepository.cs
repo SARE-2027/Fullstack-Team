@@ -67,6 +67,47 @@ public class CartRepository(AppDbContext db) : ICartRepository
             activeSessionId);
     }
 
+    public async Task<CartDashboardSummaryResponse> GetDashboardSummaryAsync(
+        DateTime onlineCutoffUtc,
+        short lowBatteryThresholdPct,
+        CancellationToken ct = default)
+    {
+        var stats = await db.Carts
+            .AsNoTracking()
+            .GroupBy(_ => 1)
+            .Select(group => new
+            {
+                Total = group.Count(),
+                Active = group.Sum(c => c.Status == CartStatus.Active ? 1 : 0),
+                Online = group.Sum(c => c.LastSeenAt.HasValue && c.LastSeenAt.Value >= onlineCutoffUtc ? 1 : 0),
+                LowBattery = group.Sum(c => c.BatteryPct.HasValue && c.BatteryPct.Value <= lowBatteryThresholdPct ? 1 : 0)
+            })
+            .FirstOrDefaultAsync(ct);
+
+        var total = stats?.Total ?? 0;
+        if (total == 0)
+            return new CartDashboardSummaryResponse(0, 0, 0, 0, 0, 0, 0, 0);
+
+        var inUse = await db.Sessions
+            .AsNoTracking()
+            .Where(s => s.Status == SessionStatus.Open)
+            .Select(s => s.CartId)
+            .Distinct()
+            .CountAsync(ct);
+
+        var active = stats!.Active;
+        var online = stats.Online;
+        return new CartDashboardSummaryResponse(
+            Total: total,
+            Active: active,
+            Disabled: total - active,
+            Online: online,
+            Offline: total - online,
+            InUse: inUse,
+            Idle: Math.Max(0, total - inUse),
+            LowBattery: stats.LowBattery);
+    }
+
     public async Task AddAsync(Cart cart, CancellationToken ct = default)
     {
         db.Carts.Add(cart);

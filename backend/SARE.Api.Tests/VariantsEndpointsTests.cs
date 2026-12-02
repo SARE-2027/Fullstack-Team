@@ -236,6 +236,31 @@ public sealed class VariantsEndpointsTests : IAsyncLifetime
         Assert.Equal(HttpStatusCode.BadRequest, (await _client.GetAsync("/api/v1/variants/by-barcode?barcode=" )).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await _client.GetAsync("/api/v1/variants/by-barcode/missing")).StatusCode);
     }
+
+    [Fact]
+    public async Task OptionLinkOnlyEditBumpsVariantUpdatedAtAndNoOpSkipsProductTouch()
+    {
+        var (_, small, large) = await CreateOptionAsync();
+        var created = (await (await _client.PostAsJsonAsync(Route, Request("opt-bump-1", [small])))
+            .Content.ReadFromJsonAsync<ProductVariantResponse>())!;
+        Assert.Equal(0, created.UpdatedAt.Ticks % 10);
+
+        // Changing ONLY OptionValueIds (same barcode/price/weight/isActive) must bump Variant.UpdatedAt.
+        var relinked = (await (await _client.PutAsJsonAsync($"{Route}/{created.Id}", Request("opt-bump-1", [large])))
+            .Content.ReadFromJsonAsync<ProductVariantResponse>())!;
+        Assert.Equal(0, relinked.UpdatedAt.Ticks % 10);
+        Assert.True(relinked.UpdatedAt > created.UpdatedAt);
+        Assert.Equal(large, Assert.Single(relinked.OptionValueIds));
+
+        var productBeforeNoOp = (await _client.GetFromJsonAsync<ProductDetailResponse>($"/api/v1/products/{_productId}/manage"))!.Product;
+
+        // Identical PUT (no scalar or link changes) is a no-op and must not bump Variant.UpdatedAt or Product.UpdatedAt.
+        var noOp = (await (await _client.PutAsJsonAsync($"{Route}/{created.Id}", Request("opt-bump-1", [large])))
+            .Content.ReadFromJsonAsync<ProductVariantResponse>())!;
+        var productAfterNoOp = (await _client.GetFromJsonAsync<ProductDetailResponse>($"/api/v1/products/{_productId}/manage"))!.Product;
+        Assert.Equal(relinked.UpdatedAt, noOp.UpdatedAt);
+        Assert.Equal(productBeforeNoOp.UpdatedAt, productAfterNoOp.UpdatedAt);
+    }
     private async Task<(Guid Option, Guid Small, Guid Large)> CreateOptionAsync()
     {
         var route = $"/api/v1/products/{_productId}/options";

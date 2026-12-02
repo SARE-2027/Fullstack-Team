@@ -9,6 +9,10 @@ public interface ICartRepository
     Task<string?> GetTokenHashNoTrackingAsync(string cartId, CancellationToken ct = default);
     Task<IReadOnlyList<CartFleetSnapshot>> GetAllFleetSnapshotsAsync(CancellationToken ct = default);
     Task<CartFleetSnapshot?> GetFleetSnapshotByIdAsync(string cartId, CancellationToken ct = default);
+    Task<CartDashboardSummaryResponse> GetDashboardSummaryAsync(
+        DateTime onlineCutoffUtc,
+        short lowBatteryThresholdPct,
+        CancellationToken ct = default);
     Task AddAsync(Cart cart, CancellationToken ct = default);
     Task UpdateAsync(Cart cart, CancellationToken ct = default);
 }

@@ -109,7 +109,13 @@ public sealed class ProductOptionService(IProductOptionRepository repository, Pr
     {
         request = await ValidateOptionAsync(request, ct);
         var product = await RequireProductAsync(productId, ct);
-        var option = await RequireOptionAsync(productId, optionId, ct);
+        var option = await RequireOptionForVerifiedProductAsync(productId, optionId, ct);
+        if (string.Equals(option.NameAr, request.NameAr!, StringComparison.Ordinal)
+            && string.Equals(option.NameEn, request.NameEn!, StringComparison.Ordinal))
+        {
+            return new(option.Id, option.NameAr, option.NameEn, await repository.GetValuesAsync(optionId, ct));
+        }
+
         option.NameAr = request.NameAr!;
         option.NameEn = request.NameEn!;
         Touch(product);
@@ -120,7 +126,7 @@ public sealed class ProductOptionService(IProductOptionRepository repository, Pr
     public async Task DeleteOptionAsync(Guid productId, Guid optionId, CancellationToken ct)
     {
         var product = await RequireProductAsync(productId, ct);
-        var option = await RequireOptionAsync(productId, optionId, ct);
+        var option = await RequireOptionForVerifiedProductAsync(productId, optionId, ct);
         if (await repository.OptionIsUsedAsync(optionId, ct)) throw new ConflictException("Option is used by a variant. Remove its variant associations first.");
         repository.Remove(option);
         Touch(product);
@@ -131,7 +137,7 @@ public sealed class ProductOptionService(IProductOptionRepository repository, Pr
     {
         request = await ValidateValueAsync(request, ct);
         var product = await RequireProductAsync(productId, ct);
-        await RequireOptionAsync(productId, optionId, ct);
+        await RequireOptionForVerifiedProductAsync(productId, optionId, ct);
         var value = new ProductOptionValue { Id = Guid.NewGuid(), ProductOptionId = optionId, ValueAr = request.ValueAr!, ValueEn = request.ValueEn! };
         repository.Add(value);
         Touch(product);
@@ -143,8 +149,14 @@ public sealed class ProductOptionService(IProductOptionRepository repository, Pr
     {
         request = await ValidateValueAsync(request, ct);
         var product = await RequireProductAsync(productId, ct);
-        await RequireOptionAsync(productId, optionId, ct);
+        await RequireOptionForVerifiedProductAsync(productId, optionId, ct);
         var value = await RequireValueAsync(optionId, valueId, ct);
+        if (string.Equals(value.ValueAr, request.ValueAr!, StringComparison.Ordinal)
+            && string.Equals(value.ValueEn, request.ValueEn!, StringComparison.Ordinal))
+        {
+            return Map(value);
+        }
+
         value.ValueAr = request.ValueAr!;
         value.ValueEn = request.ValueEn!;
         Touch(product);
@@ -155,7 +167,7 @@ public sealed class ProductOptionService(IProductOptionRepository repository, Pr
     public async Task DeleteValueAsync(Guid productId, Guid optionId, Guid valueId, CancellationToken ct)
     {
         var product = await RequireProductAsync(productId, ct);
-        await RequireOptionAsync(productId, optionId, ct);
+        await RequireOptionForVerifiedProductAsync(productId, optionId, ct);
         var value = await RequireValueAsync(optionId, valueId, ct);
         if (await repository.ValueIsUsedAsync(valueId, ct)) throw new ConflictException("Option value is used by a variant. Remove its variant associations first.");
         repository.Remove(value);
@@ -168,8 +180,10 @@ public sealed class ProductOptionService(IProductOptionRepository repository, Pr
     private async Task<ProductOption> RequireOptionAsync(Guid productId, Guid optionId, CancellationToken ct)
     {
         await RequireProductAsync(productId, ct);
-        return await repository.FindOptionAsync(productId, optionId, ct) ?? throw new NotFoundException("Option not found.");
+        return await RequireOptionForVerifiedProductAsync(productId, optionId, ct);
     }
+    private async Task<ProductOption> RequireOptionForVerifiedProductAsync(Guid productId, Guid optionId, CancellationToken ct) =>
+        await repository.FindOptionAsync(productId, optionId, ct) ?? throw new NotFoundException("Option not found.");
     private async Task<ProductOptionValue> RequireValueAsync(Guid optionId, Guid valueId, CancellationToken ct) =>
         await repository.FindValueAsync(optionId, valueId, ct) ?? throw new NotFoundException("Option value not found.");
     private async Task<ProductOptionRequest> ValidateOptionAsync(ProductOptionRequest request, CancellationToken ct)
@@ -184,6 +198,12 @@ public sealed class ProductOptionService(IProductOptionRepository repository, Pr
         await valueValidator.ValidateAndThrowAsync(request, ct);
         return request;
     }
-    private void Touch(Product product) => product.UpdatedAt = clock.GetUtcNow().UtcDateTime;
+    private void Touch(Product product)
+    {
+        var now = clock.GetUtcNow().UtcDateTime;
+        var nowUs = now.AddTicks(-(now.Ticks % 10));
+        var prevUs = product.UpdatedAt.AddTicks(-(product.UpdatedAt.Ticks % 10));
+        product.UpdatedAt = nowUs > prevUs ? nowUs : prevUs.AddTicks(10);
+    }
     private static ProductOptionValueResponse Map(ProductOptionValue value) => new(value.Id, value.ValueAr, value.ValueEn);
 }

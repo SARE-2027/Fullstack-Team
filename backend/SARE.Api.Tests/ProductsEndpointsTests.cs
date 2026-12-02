@@ -432,6 +432,49 @@ public sealed class ProductsEndpointsTests : IAsyncLifetime
         await _factory.InDatabaseAsync(async context => Assert.Equal("Chips", (await context.Products.FindAsync(seed.Visible.Id))!.NameEn));
     }
 
+    [Theory]
+    [InlineData("/foo/../api/v1/product-images/secret.png")]
+    [InlineData("/../api/v1/product-images/secret.png")]
+    [InlineData("/./images/a.png")]
+    [InlineData("/%2e%2e/api/v1/product-images/secret.png")]
+    [InlineData("/images/%2fsecret.png")]
+    [InlineData("/images/%5csecret.png")]
+    public async Task RelativeImageUrlRejectsDotSegmentsAndEncodedTraversal(string maliciousImageUrl)
+    {
+        var seed = await SeedCatalogAsync();
+        var response = await _client.PostAsJsonAsync(Route,
+            new ProductRequest(seed.Category.Id, "منتج", "Product", maliciousImageUrl, true));
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task ProductUpdatedAtIsMicrosecondPrecisionAndNoOpWritesDoNotBumpTimestamp()
+    {
+        var seed = await SeedCatalogAsync();
+        var created = (await (await _client.PostAsJsonAsync(Route,
+            new ProductRequest(seed.Category.Id, "عصير", "Juice", "/images/juice.png", true)))
+            .Content.ReadFromJsonAsync<ProductResponse>())!;
+        Assert.Equal(0, created.UpdatedAt.Ticks % 10);
+
+        // No-op PUT with identical values does not bump UpdatedAt.
+        var noOpPut = (await (await _client.PutAsJsonAsync($"{Route}/{created.Id}",
+            new ProductRequest(seed.Category.Id, "عصير", "Juice", "/images/juice.png", true)))
+            .Content.ReadFromJsonAsync<ProductResponse>())!;
+        Assert.Equal(created.UpdatedAt, noOpPut.UpdatedAt);
+
+        // No-op PATCH status with same IsActive does not bump UpdatedAt.
+        var noOpPatch = (await (await _client.PatchAsJsonAsync($"{Route}/{created.Id}/status",
+            new ProductStatusRequest(true))).Content.ReadFromJsonAsync<ProductResponse>())!;
+        Assert.Equal(created.UpdatedAt, noOpPatch.UpdatedAt);
+
+        // Real change strictly advances microsecond-aligned UpdatedAt.
+        var changed = (await (await _client.PutAsJsonAsync($"{Route}/{created.Id}",
+            new ProductRequest(seed.Category.Id, "عصير مانجو", "Mango Juice", "/images/juice.png", true)))
+            .Content.ReadFromJsonAsync<ProductResponse>())!;
+        Assert.Equal(0, changed.UpdatedAt.Ticks % 10);
+        Assert.True(changed.UpdatedAt > created.UpdatedAt);
+    }
+
     private void UseRole(string? role) => _client.DefaultRequestHeaders.Authorization = role is null
         ? null : new AuthenticationHeaderValue("Bearer", _factory.CreateToken(role));
 

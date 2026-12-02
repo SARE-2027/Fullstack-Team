@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Net.Http.Headers;
 using SARE.Api.Authorization;
 using SARE.Application.Common.Exceptions;
 using SARE.Application.Common.Interfaces;
@@ -21,7 +22,8 @@ public sealed class ProductImagesController(
         var image = await store.OpenAsync(fileName, cancellationToken);
         if (image is null) return NotFound();
         Response.Headers["X-Content-Type-Options"] = "nosniff";
-        return File(image.Content, image.ContentType);
+        Response.Headers.CacheControl = "public, max-age=31536000, immutable";
+        return File(image.Content, image.ContentType, lastModified: null, entityTag: new EntityTagHeaderValue($"\"{fileName}\""));
     }
 
     [HttpPost("products/{productId:guid}/image")]

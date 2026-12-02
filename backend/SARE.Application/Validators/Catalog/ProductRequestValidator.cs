@@ -20,7 +20,24 @@ public sealed class ProductRequestValidator : AbstractValidator<ProductRequest>
     {
         if (location is null) return true;
         if (location.StartsWith('/') && !location.StartsWith("//", StringComparison.Ordinal)
-            && !location.Contains('\\')) return true;
+            && !location.Contains('\\'))
+        {
+            if (location.Contains("%2e", StringComparison.OrdinalIgnoreCase)
+                || location.Contains("%2f", StringComparison.OrdinalIgnoreCase)
+                || location.Contains("%5c", StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+
+            var pathEnd = location.IndexOfAny(['?', '#']);
+            var pathOnly = pathEnd >= 0 ? location[..pathEnd] : location;
+            foreach (var segment in pathOnly.Split('/'))
+            {
+                if (segment is "." or "..")
+                    return false;
+            }
+            return true;
+        }
         return Uri.TryCreate(location, UriKind.Absolute, out var uri)
             && uri.Scheme is "http" or "https";
     }

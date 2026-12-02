@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using SARE.Application.Common.Exceptions;
 using SARE.Application.Common.Interfaces;
@@ -132,6 +133,41 @@ public sealed class ProductImagesEndpointsTests : IAsyncLifetime
         Assert.Empty(Directory.GetFiles(_factory.ImageRoot));
         foreach (var name in new[] { "../../appsettings.json", "file.png", "", new string('a', 32) + ".svg" })
             Assert.Null(await store.OpenAsync(name, default));
+    }
+
+    [Fact]
+    public async Task GetImageReturnsImmutableCacheHeadersAndHonorsETag()
+    {
+        var product = (await (await UploadAsync(Png)).Content.ReadFromJsonAsync<ProductResponse>())!;
+        var first = await _client.GetAsync(product.ImageUrl);
+        Assert.Equal(HttpStatusCode.OK, first.StatusCode);
+        Assert.Contains("immutable", first.Headers.CacheControl!.ToString());
+        Assert.True(first.Headers.CacheControl.Public);
+        Assert.Equal(TimeSpan.FromSeconds(31536000), first.Headers.CacheControl.MaxAge);
+        Assert.NotNull(first.Headers.ETag);
+
+        using var conditional = new HttpRequestMessage(HttpMethod.Get, product.ImageUrl);
+        conditional.Headers.IfNoneMatch.Add(first.Headers.ETag!);
+        var second = await _client.SendAsync(conditional);
+        Assert.Equal(HttpStatusCode.NotModified, second.StatusCode);
+    }
+
+    [Fact]
+    public void BlankProductImagesStoragePathFallsBackToDefaultDirectory()
+    {
+        var config = new Microsoft.Extensions.Configuration.ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["ConnectionStrings:DefaultConnection"] = "Host=localhost;Database=sare_test;Username=u;Password=p",
+                ["ProductImages:StoragePath"] = "   "
+            })
+            .Build();
+        var services = new ServiceCollection();
+        services.AddLogging();
+        SARE.Infrastructure.Extensions.DependencyInjection.AddInfrastructure(services, config);
+        using var provider = services.BuildServiceProvider();
+        var store = provider.GetRequiredService<IProductImageStore>();
+        Assert.NotNull(store);
     }
 
     private async Task<HttpResponseMessage> UploadAsync(byte[] bytes, string fileName = "image.png", string type = "image/png", string? route = null)

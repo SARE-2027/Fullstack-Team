@@ -63,6 +63,15 @@ public sealed class ProductService(
             ?? throw new NotFoundException("Product not found.");
         ValidateManagedImageUrl(request.ImageUrl, product.ImageUrl);
         var previousImage = product.ImageUrl;
+        var changed = product.CategoryId != request.CategoryId
+            || !string.Equals(product.NameAr, request.NameAr!, StringComparison.Ordinal)
+            || !string.Equals(product.NameEn, request.NameEn!, StringComparison.Ordinal)
+            || !string.Equals(product.ImageUrl, request.ImageUrl, StringComparison.Ordinal)
+            || product.IsActive != request.IsActive
+            || product.WeightTolerancePercent != request.WeightTolerancePercent;
+        if (!changed)
+            return await GetSummaryAsync(id, cancellationToken);
+
         product.CategoryId = request.CategoryId;
         product.NameAr = request.NameAr!;
         product.NameEn = request.NameEn!;
@@ -79,6 +88,9 @@ public sealed class ProductService(
         await statusValidator.ValidateAndThrowAsync(request, cancellationToken);
         var product = await repository.GetByIdAsync(id, cancellationToken)
             ?? throw new NotFoundException("Product not found.");
+        if (product.IsActive == request.IsActive!.Value)
+            return await GetSummaryAsync(id, cancellationToken);
+
         product.IsActive = request.IsActive!.Value;
         await repository.SaveChangesAsync(cancellationToken);
         return await GetSummaryAsync(id, cancellationToken);

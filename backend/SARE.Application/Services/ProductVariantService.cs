@@ -66,12 +66,24 @@ public sealed class ProductVariantService(IProductVariantRepository repository, 
         var product = await RequireProductAsync(productId, ct);
         var variant = await RequireVariantAsync(productId, variantId, ct);
         request = await ValidateAsync(productId, variantId, request, ct);
-        variant.Barcode = request.Barcode!; variant.PriceMinor = request.PriceMinor;
-        variant.WeightG = request.WeightG; variant.IsActive = request.IsActive;
+        var scalarChanged = !string.Equals(variant.Barcode, request.Barcode!, StringComparison.Ordinal)
+            || variant.PriceMinor != request.PriceMinor
+            || variant.WeightG != request.WeightG
+            || variant.IsActive != request.IsActive;
         var links = await repository.GetLinksAsync(variantId, ct);
-        foreach (var link in links.Where(link => !request.OptionValueIds!.Contains(link.OptionValueId))) repository.Remove(link);
-        foreach (var id in request.OptionValueIds!.Where(id => links.All(link => link.OptionValueId != id)))
-            repository.Add(new VariantOptionValue { VariantId = variantId, OptionValueId = id });
+        var toRemove = links.Where(link => !request.OptionValueIds!.Contains(link.OptionValueId)).ToList();
+        var toAdd = request.OptionValueIds!.Where(id => links.All(link => link.OptionValueId != id)).ToList();
+        if (!scalarChanged && toRemove.Count == 0 && toAdd.Count == 0)
+            return await GetByIdAsync(variantId, ct);
+
+        variant.Barcode = request.Barcode!;
+        variant.PriceMinor = request.PriceMinor;
+        variant.WeightG = request.WeightG;
+        variant.IsActive = request.IsActive;
+        foreach (var link in toRemove) repository.Remove(link);
+        foreach (var id in toAdd) repository.Add(new VariantOptionValue { VariantId = variantId, OptionValueId = id });
+        // Ensure option-link-only edits also bump ProductVariant.UpdatedAt.
+        Touch(variant);
         Touch(product);
         await repository.SaveAsync(ct);
         return await GetByIdAsync(variantId, ct);
@@ -81,6 +93,9 @@ public sealed class ProductVariantService(IProductVariantRepository repository, 
         await statusValidator.ValidateAndThrowAsync(request, ct);
         var product = await RequireProductAsync(productId, ct);
         var variant = await RequireVariantAsync(productId, variantId, ct);
+        if (variant.IsActive == request.IsActive!.Value)
+            return await GetByIdAsync(variantId, ct);
+
         variant.IsActive = request.IsActive!.Value;
         Touch(product);
         await repository.SaveAsync(ct);
@@ -113,6 +128,14 @@ public sealed class ProductVariantService(IProductVariantRepository repository, 
             throw new ValidationException([new ValidationFailure("Barcode", "Barcode is required and must be at most 64 characters.")]);
         return await repository.FindByBarcodeAsync(barcode.Trim(), ct) ?? throw new NotFoundException("Variant not found.");
     }
-    private void Touch(Product product) => product.UpdatedAt = clock.GetUtcNow().UtcDateTime;
+    private DateTime NextMicrosecondTimestamp(DateTime previous)
+    {
+        var now = clock.GetUtcNow().UtcDateTime;
+        var nowUs = now.AddTicks(-(now.Ticks % 10));
+        var prevUs = previous.AddTicks(-(previous.Ticks % 10));
+        return nowUs > prevUs ? nowUs : prevUs.AddTicks(10);
+    }
+    private void Touch(Product product) => product.UpdatedAt = NextMicrosecondTimestamp(product.UpdatedAt);
+    private void Touch(ProductVariant variant) => variant.UpdatedAt = NextMicrosecondTimestamp(variant.UpdatedAt);
     private static ValidationException InvalidValues(string message) => new([new ValidationFailure("OptionValueIds", message)]);
 }

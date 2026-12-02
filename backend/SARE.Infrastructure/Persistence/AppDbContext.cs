@@ -62,6 +62,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options, TimeProvider? 
     private void StampTimestamps()
     {
         var now = _timeProvider.GetUtcNow().UtcDateTime;
+        var nowUs = TruncateToMicroseconds(now);
 
         foreach (var entry in ChangeTracker.Entries())
         {
@@ -73,11 +74,33 @@ public class AppDbContext(DbContextOptions<AppDbContext> options, TimeProvider? 
             switch (entry.Entity)
             {
                 case Product product:
-                    product.UpdatedAt = now;
+                {
+                    if (entry.State == EntityState.Added)
+                    {
+                        product.UpdatedAt = nowUs;
+                    }
+                    else
+                    {
+                        var previous = TruncateToMicroseconds(
+                            entry.OriginalValues.GetValue<DateTime>(nameof(Product.UpdatedAt)));
+                        product.UpdatedAt = nowUs > previous ? nowUs : previous.AddTicks(10);
+                    }
                     break;
+                }
                 case ProductVariant variant:
-                    variant.UpdatedAt = now;
+                {
+                    if (entry.State == EntityState.Added)
+                    {
+                        variant.UpdatedAt = nowUs;
+                    }
+                    else
+                    {
+                        var previous = TruncateToMicroseconds(
+                            entry.OriginalValues.GetValue<DateTime>(nameof(ProductVariant.UpdatedAt)));
+                        variant.UpdatedAt = nowUs > previous ? nowUs : previous.AddTicks(10);
+                    }
                     break;
+                }
                 case User user when entry.State == EntityState.Added && user.CreatedAt == default:
                     user.CreatedAt = now;
                     break;
@@ -85,7 +108,6 @@ public class AppDbContext(DbContextOptions<AppDbContext> options, TimeProvider? 
                     refreshToken.CreatedAtUtc = now;
                     break;
                 case Session session:
-                    var nowUs = TruncateToMicroseconds(now);
                     if (entry.State == EntityState.Added)
                     {
                         session.StartedAt = session.StartedAt == default ? nowUs : TruncateToMicroseconds(session.StartedAt);

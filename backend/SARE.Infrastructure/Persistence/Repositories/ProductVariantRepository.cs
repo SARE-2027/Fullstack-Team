@@ -18,7 +18,7 @@ public sealed class ProductVariantRepository(AppDbContext context) : IProductVar
         context.ProductVariants.SingleOrDefaultAsync(variant => variant.Id == id, ct);
 
     public Task<ProductVariant?> FindByBarcodeAsync(string barcode, CancellationToken ct) =>
-        context.ProductVariants.SingleOrDefaultAsync(variant => variant.Barcode == barcode, ct);
+        context.ProductVariants.AsNoTracking().SingleOrDefaultAsync(variant => variant.Barcode == barcode, ct);
 
     public Task<Dictionary<string, CartVariantData>> GetCartVariantsAsync(IReadOnlyCollection<string> barcodes, CancellationToken ct) =>
         (from variant in context.ProductVariants.AsNoTracking()
@@ -94,7 +94,7 @@ public sealed class ProductVariantRepository(AppDbContext context) : IProductVar
         }
 
         var optionsByProduct = await ReadOptionsAsync([variant], publicOnly: false, ct);
-        var links = await GetLinksAsync(id, ct);
+        var links = await context.VariantOptionValues.AsNoTracking().Where(link => link.VariantId == id).ToListAsync(ct);
         var productOptions = optionsByProduct.GetValueOrDefault(variant.ProductId, []);
 
         return MapVariant(variant, links, productOptions);
@@ -112,7 +112,7 @@ public sealed class ProductVariantRepository(AppDbContext context) : IProductVar
             .AsNoTracking()
             .SingleAsync(product => product.Id == variant.ProductId, ct);
         var optionsByProduct = await ReadOptionsAsync([variant], publicOnly: true, ct);
-        var links = await GetLinksAsync(id, ct);
+        var links = await context.VariantOptionValues.AsNoTracking().Where(link => link.VariantId == id).ToListAsync(ct);
         var productOptions = optionsByProduct.GetValueOrDefault(variant.ProductId, []);
 
         return MapPublicVariant(variant, product, links, productOptions);
