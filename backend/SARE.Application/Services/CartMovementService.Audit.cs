@@ -38,6 +38,10 @@ public sealed partial class CartMovementService
             throw new UnauthorizedException("An identifiable user is required to record the audit actor.");
         if (!Enum.IsDefined(action))
             throw new BusinessRuleException("A valid audit action is required.", "VALIDATION_FAILED");
+        if (request.AuditId == Guid.Empty || request.AuditItemId == Guid.Empty
+            || (action is CartAuditAction.RemoveItem or CartAuditAction.Commit && !request.AuditId.HasValue)
+            || (action == CartAuditAction.RemoveItem && !request.AuditItemId.HasValue))
+            throw new BusinessRuleException("Valid audit identifiers are required for this action.", "VALIDATION_FAILED");
         // هوية الأدمن مأخوذة من JWT في الـAPI، وليست قيمة يرسلها صاحب العربية.
         var hash = Hash(new { Action = action, AdminUserId = adminUserId, Request = request });
         var receipt = await repository.GetReceiptAsync(request.EventId, ct);

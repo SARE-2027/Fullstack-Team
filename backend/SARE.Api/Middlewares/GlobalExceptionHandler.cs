@@ -50,7 +50,11 @@ public sealed class GlobalExceptionHandler(
             logger.LogError(exception, "Unhandled exception while processing {RequestPath}.", httpContext.Request.Path);
 
         problem.Instance = httpContext.Request.Path;
-        if (exception is AppException appException)
+        if (exception is ValidationException)
+        {
+            problem.Extensions["errorCode"] = "VALIDATION_FAILED";
+        }
+        else if (exception is AppException appException)
         {
             if (appException.ErrorCode is not null) problem.Extensions["errorCode"] = appException.ErrorCode;
             if (appException.Errors is not null) problem.Extensions["errors"] = appException.Errors

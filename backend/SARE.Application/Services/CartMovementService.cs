@@ -97,6 +97,7 @@ public sealed partial class CartMovementService(
     public async Task<CartMovementResult> ConfirmExitAsync(Guid sessionId, ConfirmExitChoiceRequest request, CancellationToken ct = default)
     {
         if (request.EventId == Guid.Empty || request.MovementId == Guid.Empty || request.DeviceBootId == Guid.Empty
+            || request.PendingMovementId == Guid.Empty
             || request.Sequence is < 1 or >= int.MaxValue || string.IsNullOrWhiteSpace(request.ExpectedVersion)
             || request.SessionItemIds is null || request.SessionItemIds.Count > 500
             || request.SessionItemIds.Distinct().Count() != request.SessionItemIds.Count)
@@ -120,7 +121,7 @@ public sealed partial class CartMovementService(
         var selected = invoice.Where(item => request.SessionItemIds.Contains(item.Id)).ToList();
         if (selected.Count != request.SessionItemIds.Count || selected.Any(item => item.RemovedAt.HasValue
             || item.BasketPresence != BasketPresence.Inside || !item.ExpectedWeightG.HasValue
-            || item.PlacementSequence > report.Sequence))
+            || item.PlacementSequence >= report.Sequence))
             throw new ConflictException("Select current Inside units from this session.", "INVALID_ITEM_SELECTION");
 
         var now = UtcNow();

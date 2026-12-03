@@ -62,12 +62,16 @@ public sealed partial class CartMovementService
         }
 
         // Exact interval subtraction on the session's Pending interval [deltaMin, deltaMax]:
-        // removes [minRemoved, maxRemoved] without wiping remaining uncertainty to 0 or inflating the upper bound.
+        // removes [minRemoved, maxRemoved] bounded by the report's causal Pending headroom so an older
+        // zero-Pending exit never leaks uncertainty into Pending mass added after that exit.
         var deltaMin = Math.Max(0L, (long)session.PendingWeightG - session.PendingWeightUncertaintyG);
         var deltaMax = (long)session.PendingWeightG + session.PendingWeightUncertaintyG;
+        var reportPendingMax = (long)report.ExitPendingWeightG + report.ExitPendingUncertaintyG;
         var minRemoved = isKnownInvoiceExit ? 0L
-            : Math.Max(0L, (long)report.UnconfirmedExitWeightG!.Value - report.ExitWeightUncertaintyG - range.Max);
-        var maxRemoved = Math.Max(0L, (long)report.UnconfirmedExitWeightG!.Value + report.ExitWeightUncertaintyG - range.Min);
+            : Math.Min(reportPendingMax,
+                Math.Max(0L, (long)report.UnconfirmedExitWeightG!.Value - report.ExitWeightUncertaintyG - range.Max));
+        var maxRemoved = Math.Min(reportPendingMax,
+            Math.Max(0L, (long)report.UnconfirmedExitWeightG!.Value + report.ExitWeightUncertaintyG - range.Min));
         var nextLow = Math.Max(0L, deltaMin - maxRemoved);
         var nextHigh = Math.Max(0L, deltaMax - minRemoved);
         if (nextLow != deltaMin || nextHigh != deltaMax)

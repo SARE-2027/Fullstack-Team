@@ -125,8 +125,15 @@ public class AppDbContext(DbContextOptions<AppDbContext> options, TimeProvider? 
                         session.ClosedAt = closedUs < session.StartedAt ? session.StartedAt : closedUs;
                     }
                     break;
-                case SessionItem item when entry.State == EntityState.Added && item.AddedAt == default:
-                    item.AddedAt = now;
+                case SessionItem item:
+                    if (entry.State == EntityState.Added && item.AddedAt == default)
+                        item.AddedAt = now;
+                    if (item.RemovedAt.HasValue && item.RemovedAt.Value < item.AddedAt)
+                        item.RemovedAt = item.AddedAt;
+                    break;
+                case CartBasketAudit audit:
+                    if (audit.CompletedAtUtc.HasValue && audit.CompletedAtUtc.Value < audit.StartedAtUtc)
+                        audit.CompletedAtUtc = audit.StartedAtUtc;
                     break;
                 case CartMovementItem observation when entry.State == EntityState.Added && observation.CreatedAt == default:
                     observation.CreatedAt = now;

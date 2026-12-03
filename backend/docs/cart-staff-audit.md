@@ -129,8 +129,9 @@ approval. Any delayed report ending after that verified weight reading — inclu
 captured in the window between the final audit weight and approval, or spanning approval —
 cannot be safely discarded: the server requests staff review with
 `AUDIT_BOUNDARY_MOVEMENT` rather than silently ignoring new physical changes.
-Reports using an expired/unknown audit ID and ending after approval likewise request
-staff review with `STALE_AUDIT_CONTEXT`. Checkout remains blocked in both cases.
+Reports using an expired/unknown audit ID and ending after that verified weight
+reading (or when no audit has completed on the session) likewise request staff
+review with `STALE_AUDIT_CONTEXT`. Checkout remains blocked in both cases.
 Refresh the device's mode from the latest session and retain capture metadata on retries.
 
 ## Commit, interruptions and prices

@@ -15,7 +15,7 @@ public static class CartExitQueue
 
     public static List<SessionItem> Eligible(IEnumerable<SessionItem> invoice, CartMovement report) => invoice
         .Where(item => item.RemovedAt == null && item.BasketPresence == BasketPresence.Inside
-            && item.PlacementSequence <= report.Sequence).ToList();
+            && item.PlacementSequence < report.Sequence).ToList();
 
     public static bool SelectionMatchesIdentification(IReadOnlyList<SessionItem> selected, CartMovement report)
     {
@@ -76,15 +76,17 @@ public static class CartExitQueue
     {
         // خروج الصنف المعروف المطابق لا يستهلك المعلق بسبب فرق عبوة داخل السماحية.
         if (IsKnownInvoiceExit(selected, report)) return 0;
+        var maxPending = (long)report.ExitPendingWeightG + report.ExitPendingUncertaintyG;
         return (int)Math.Clamp(report.UnconfirmedExitWeightG!.Value
-            - selected.Sum(item => (long)item.ExpectedWeightG!.Value), 0, report.ExitPendingWeightG);
+            - selected.Sum(item => (long)item.ExpectedWeightG!.Value), 0L, maxPending);
     }
 
     public static long RawPendingConsumed(IReadOnlyList<SessionItem> selected, CartMovement report)
     {
         if (IsKnownInvoiceExit(selected, report)) return 0;
-        return Math.Max(0L, report.UnconfirmedExitWeightG!.Value
-            - selected.Sum(item => (long)item.ExpectedWeightG!.Value));
+        var maxPending = (long)report.ExitPendingWeightG + report.ExitPendingUncertaintyG;
+        return Math.Clamp(report.UnconfirmedExitWeightG!.Value
+            - selected.Sum(item => (long)item.ExpectedWeightG!.Value), 0L, maxPending);
     }
 
     public static (int PendingWeightG, int PendingUncertaintyG) PropagatePendingToLater(
@@ -137,7 +139,7 @@ public static class CartExitQueue
             foreach (var observation in IdentifiedExits(later).OrderByDescending(item => item.TargetSessionItemId.HasValue))
             {
                 var barcode = observation.DetectedBarcode!;
-                var available = remaining.Where(item => item.Barcode == barcode && item.PlacementSequence <= later.Sequence).ToList();
+                var available = remaining.Where(item => item.Barcode == barcode && item.PlacementSequence < later.Sequence).ToList();
                 var unit = CartMovementProcessor.ChooseExit(observation, later, available, preferRemovalIntent: false);
 
                 // Match distinct remaining units across observations in `later` so multi-observation later exits

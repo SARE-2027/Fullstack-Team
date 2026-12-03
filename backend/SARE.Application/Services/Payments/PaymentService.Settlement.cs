@@ -625,7 +625,7 @@ public sealed partial class PaymentService
                 tx.UpdatedAtUtc = now;
                 await payments.UpdateTransactionAsync(tx, ct);
 
-                if (session.Status == SessionStatus.Open)
+                if (session.Status == SessionStatus.Open && session.BasketState != BasketState.Auditing)
                 {
                     session.BasketState = BasketState.NeedsStaff;
                     session.StaffRequestedAt ??= now;

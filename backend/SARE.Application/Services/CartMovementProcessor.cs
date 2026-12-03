@@ -42,7 +42,8 @@ public sealed class CartMovementProcessor(IOptions<CartMovementOptions> options,
         var waiting = invoice.Where(item => item.RemovedAt == null).OrderBy(item => item.AddedAt).ThenBy(item => item.Id)
             .Concat(additions).Where(item => item.Source == CartItemSource.Scanner
                 && item.BasketPresence == BasketPresence.Unconfirmed && !cancelled.Contains(item.Id)).ToList();
-        var roundTrips = RoundTrips(movement.Items);
+        var actual = movement.HasBasketChange ? (long)movement.WeightAfterG!.Value - movement.WeightBeforeG!.Value : 0;
+        var roundTrips = RoundTrips(movement.Items, inside, session.PendingWeightG > 0, exitQuestionOpen, actual);
         changes.AddRange(roundTrips.Select(item => new Change(item, null, CartItemEffect.NoChange)));
         var unknownEntries = new List<CartMovementItem>();
         var exits = new List<CartMovementItem>();
@@ -78,6 +79,11 @@ public sealed class CartMovementProcessor(IOptions<CartMovementOptions> options,
                 item.ReasonCode = candidates.Count > 0 ? "INVOICE_OR_PENDING" : null;
                 exits.Add(item);
             }
+            else if (HasDistinctWeightSiblings(item, movement, candidates))
+            {
+                // Multiple billed units of this barcode have different snapshot weights; let the scale resolve them in CartExitQueue.
+                exits.Add(item);
+            }
             else if (selected is not null)
                 changes.Add(new(item, selected, CartItemEffect.Removed));
             else
@@ -98,7 +104,6 @@ public sealed class CartMovementProcessor(IOptions<CartMovementOptions> options,
         }
 
         // كل سماحية مشتقة من نسبة المنتج المحفوظة لكل قطعة؛ الجهاز يرسل قراءات الوزن فقط.
-        var actual = movement.HasBasketChange ? (long)movement.WeightAfterG!.Value - movement.WeightBeforeG!.Value : 0;
         var beforeRange = CartWeightPolicy.Sum(inside.Select(UnitRange))
             + new CartWeightRange(Math.Max(0, session.PendingWeightG - session.PendingWeightUncertaintyG),
                 (long)session.PendingWeightG + session.PendingWeightUncertaintyG);
@@ -170,7 +175,13 @@ public sealed class CartMovementProcessor(IOptions<CartMovementOptions> options,
                 ReasonCode = "UNIDENTIFIED_EXIT"
             });
         // قراءة بلا تغير أو تفسير مقابل لا تثبت عبور قطعة لها وزن، حتى لو كانت القطعة صغيرة.
-        if (actual == 0 && changes.Sum(PhysicalWeight) != 0 && unknownEntries.Count == 0 && exits.Count == 0)
+        var hasPhysicalEnter = changes.Any(change => change.Item.Action == CartItemAction.Enter
+            && change.Effect is CartItemEffect.Added or CartItemEffect.PlacementConfirmed);
+        var hasPhysicalExit = changes.Any(change => change.Item.Action == CartItemAction.Exit
+            && change.Effect == CartItemEffect.Removed);
+        if (actual == 0 && changes.Sum(PhysicalWeight) != 0
+            && !(hasPhysicalEnter && hasPhysicalExit && physicalRange.Contains(0))
+            && unknownEntries.Count == 0 && exits.Count == 0)
             return Review(session, movement, "MOVEMENT_WEIGHT_MISMATCH", additions);
         if (unknownEntries.Count > 0 && exits.Count > 0)
             return Review(session, movement, "MIXED_UNIDENTIFIED_CHANGES", additions);
@@ -283,10 +294,25 @@ public sealed class CartMovementProcessor(IOptions<CartMovementOptions> options,
         return true;
     }
 
+    // Same-movement Enter+Exit pairs of the same barcode are cancelled upfront by RoundTrips;
+    // remaining Exits strictly target pre-movement basket contents (matching CartExitQueue.Eligible).
     private static List<SessionItem> ExitCandidates(CartMovementItem item, List<SessionItem> inside, List<Change> changes) =>
-        inside.Concat(changes.Where(change => change.Item.Action == CartItemAction.Enter).Select(change => change.Unit!))
-            .DistinctBy(unit => unit.Id).Where(unit => unit.Barcode == item.DetectedBarcode
-                && !changes.Any(change => change.Unit == unit && change.Effect == CartItemEffect.Removed)).ToList();
+        inside.Where(unit => unit.Barcode == item.DetectedBarcode
+            && !changes.Any(change => change.Unit == unit && change.Effect == CartItemEffect.Removed)).ToList();
+
+    private static bool HasDistinctWeightSiblings(CartMovementItem item, CartMovement movement, List<SessionItem> candidates)
+    {
+        if (candidates.Count <= 1 || item.TargetSessionItemId.HasValue) return false;
+        if (!string.IsNullOrWhiteSpace(item.TrackId)
+            && candidates.Count(unit => unit.BasketTrackId == item.TrackId
+                && unit.BasketCameraId == item.CameraId
+                && unit.BasketDeviceBootId == movement.DeviceBootId) == 1)
+            return false;
+
+        var first = candidates[0];
+        return candidates.Any(unit => unit.ExpectedWeightG != first.ExpectedWeightG
+            || unit.WeightTolerancePercent != first.WeightTolerancePercent);
+    }
 
     internal static SessionItem? ChooseExit(CartMovementItem item, CartMovement movement, List<SessionItem> candidates,
         bool preferRemovalIntent = true)
@@ -365,7 +391,8 @@ public sealed class CartMovementProcessor(IOptions<CartMovementOptions> options,
 
     public static void RemoveUnit(SessionItem unit, DateTime? removedAt = null)
     {
-        unit.RemovedAt = removedAt ?? DateTime.UtcNow;
+        var ts = removedAt ?? DateTime.UtcNow;
+        unit.RemovedAt = ts < unit.AddedAt ? unit.AddedAt : ts;
         unit.BasketPresence = BasketPresence.Outside;
         unit.RemovalRequestedAt = null;
     }
@@ -393,9 +420,59 @@ public sealed class CartMovementProcessor(IOptions<CartMovementOptions> options,
         AddedAt = addedAt
     };
 
-    private static List<CartMovementItem> RoundTrips(IEnumerable<CartMovementItem> items) => items
-        .Where(item => item.Action is CartItemAction.Enter or CartItemAction.Exit && !string.IsNullOrWhiteSpace(item.TrackId) && !item.TargetSessionItemId.HasValue)
-        .GroupBy(item => (item.CameraId, item.TrackId, item.DetectedBarcode))
-        .Where(group => group.Count() == 2 && group.Count(item => item.Action == CartItemAction.Enter) == 1
-            && group.Count(item => item.Action == CartItemAction.Exit) == 1).SelectMany(group => group).ToList();
+    private static List<CartMovementItem> RoundTrips(
+        IEnumerable<CartMovementItem> items,
+        List<SessionItem> inside,
+        bool hasPending,
+        bool exitQuestionOpen,
+        long actual)
+    {
+        var all = items.ToList();
+        // Pass 1: Exact tracked physical round-trips (same camera, trackId, and barcode).
+        var matched = all
+            .Where(item => item.Action is CartItemAction.Enter or CartItemAction.Exit
+                && !string.IsNullOrWhiteSpace(item.TrackId) && !item.TargetSessionItemId.HasValue)
+            .GroupBy(item => (item.CameraId, item.TrackId, item.DetectedBarcode))
+            .Where(group => group.Count() == 2 && group.Count(item => item.Action == CartItemAction.Enter) == 1
+                && group.Count(item => item.Action == CartItemAction.Exit) == 1)
+            .SelectMany(group => group)
+            .ToList();
+        var matchedSet = matched.ToHashSet();
+
+        // Pass 2: Pair remaining confirmed same-barcode Enter+Exit observations in the same movement
+        // (even with differing/null TrackId) so a dip-in-and-out never leaves a new unit billed while
+        // deferring its matching Exit into CartExitQueue (where PlacementSequence < report.Sequence hides it).
+        // Exception: when Pending == 0, no exit question is open, actual != 0, and an existing Inside unit
+        // of the same barcode has a different catalog weight snapshot, allow the weight-changing swap.
+        var entersByBarcode = all
+            .Where(item => item.Action == CartItemAction.Enter && item.ReasonCode is null
+                && !string.IsNullOrWhiteSpace(item.DetectedBarcode) && !matchedSet.Contains(item))
+            .GroupBy(item => item.DetectedBarcode!, StringComparer.Ordinal);
+        var exitsByBarcode = all
+            .Where(item => item.Action == CartItemAction.Exit && item.ReasonCode is null
+                && !item.TargetSessionItemId.HasValue
+                && !string.IsNullOrWhiteSpace(item.DetectedBarcode) && !matchedSet.Contains(item))
+            .GroupBy(item => item.DetectedBarcode!, StringComparer.Ordinal)
+            .ToDictionary(group => group.Key, group => group.ToList(), StringComparer.Ordinal);
+
+        foreach (var enterGroup in entersByBarcode)
+        {
+            if (!exitsByBarcode.TryGetValue(enterGroup.Key, out var exitList)) continue;
+            var enterList = enterGroup.ToList();
+            var allowDistinctWeightSwap = !hasPending && !exitQuestionOpen && actual != 0
+                && inside.Any(unit => unit.Barcode == enterGroup.Key
+                    && (unit.ExpectedWeightG != enterList[0].ExpectedWeightG
+                        || unit.WeightTolerancePercent != enterList[0].WeightTolerancePercent));
+            if (allowDistinctWeightSwap) continue;
+
+            var pairs = Math.Min(enterList.Count, exitList.Count);
+            for (var i = 0; i < pairs; i++)
+            {
+                matched.Add(enterList[i]);
+                matched.Add(exitList[i]);
+            }
+        }
+
+        return matched;
+    }
 }

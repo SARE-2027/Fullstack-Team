@@ -60,7 +60,8 @@ public static class CartExitChoiceBuilder
                 return;
             }
             var pendingPart = (long)weight - total;
-            var possibleWeight = range + new CartWeightRange(0, hasPending ? (long)pending + pendingUncertainty : 0);
+            var maxPending = hasPending ? (long)pending + pendingUncertainty : 0L;
+            var possibleWeight = range + new CartWeightRange(0, maxPending);
             if ((selected.Count > 0 || hasPending)
                 && possibleWeight.Expand(exitWeightUncertainty).Contains(weight))
             {
@@ -70,7 +71,7 @@ public static class CartExitChoiceBuilder
                 var ids = selected.Select(item => item.Id).ToArray();
                 // نفحص صلاحية القطع قبل دمج الاختيارات المتساوية ماليًا؛ قد تكون إحداها محجوزة لدليل لاحق.
                 if (allowedSelection(ids) && signatures.Add(key))
-                    choices.Add(new(ids, (int)Math.Min(int.MaxValue, total), (int)Math.Clamp(pendingPart, 0L, pending)));
+                    choices.Add(new(ids, (int)Math.Min(int.MaxValue, total), (int)Math.Clamp(pendingPart, 0L, maxPending)));
             }
             if (selected.Count >= 10)
             {

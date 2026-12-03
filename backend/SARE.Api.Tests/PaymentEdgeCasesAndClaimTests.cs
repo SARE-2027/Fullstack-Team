@@ -221,6 +221,74 @@ public sealed class PaymentEdgeCasesAndClaimTests : IAsyncLifetime
         Assert.Equal(6500, receipt.AmountMinor);
     }
 
+    [Fact]
+    public async Task LateTransferDuringActiveStaffAuditDoesNotClobberAuditingOrDeadlockSession()
+    {
+        await using var hub = CreateHub();
+        await hub.StartAsync();
+        await hub.InvokeAsync<CartSummaryResponse?>("JoinCartGroup", CartId, Token);
+        var session = await hub.InvokeAsync<CartSummaryResponse>("StartSession", new CartStartSessionRequest());
+        var boot = Guid.NewGuid();
+
+        // Add item (100g, 65 EGP) and initiate InstaPay payment.
+        await AddItemAsync(hub, session.SessionId, seq: 1, beforeG: 0, afterG: 100);
+        var p1 = await hub.InvokeAsync<PaymentInitiationResponse>(
+            "InitiatePayment", session.SessionId, new InitiatePaymentRequest("instapay", "insta-audit-1"));
+        var refCode = p1.Payment.ReferenceCode!;
+
+        // Request staff -> cancels pending payment and enters NeedsStaff.
+        var snap = await hub.InvokeAsync<CartSummaryResponse>("JoinCartGroup", CartId, Token);
+        var reqStaff = await hub.InvokeAsync<CartMovementResult>("RequestStaff", session.SessionId,
+            new CartAuditCommand(Guid.NewGuid(), Guid.NewGuid(), snap.LastMovementSequence + 1, boot, snap.Version));
+        Assert.Equal(BasketState.NeedsStaff, reqStaff.Session.BasketState);
+
+        // Admin starts active staff recount -> BasketState becomes Auditing.
+        _client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer",
+            _factory.CreateToken(UserRoles.Admin, subject: _adminId.ToString()));
+        var startResp = await _client.PostAsJsonAsync($"/api/v1/sessions/{session.SessionId}/audit/start",
+            new CartAuditCommand(Guid.NewGuid(), Guid.NewGuid(), reqStaff.Session.LastMovementSequence + 1, boot, reqStaff.Session.Version));
+        Assert.Equal(HttpStatusCode.OK, startResp.StatusCode);
+        var started = (await startResp.Content.ReadFromJsonAsync<CartMovementResult>())!;
+        Assert.Equal(BasketState.Auditing, started.Session.BasketState);
+        var auditId = started.Session.Audit!.Id;
+
+        // Late InstaPay transfer webhook arrives DURING active Auditing -> flags payment NeedsReview
+        // WITHOUT overwriting BasketState.Auditing back to NeedsStaff!
+        using var lateReq = new HttpRequestMessage(HttpMethod.Post, "/api/v1/payments/webhooks/transfer-inbox")
+        {
+            Content = JsonContent.Create(new TransferInboxRequest(
+                "instapay", $"You received 65 EGP via InstaPay. Ref: {refCode}", "late-insta-during-audit"))
+        };
+        lateReq.Headers.Add("X-Transfer-Secret", _factory.TransferInboxSecret);
+        var lateResp = await _client.SendAsync(lateReq);
+        Assert.Equal(HttpStatusCode.OK, lateResp.StatusCode);
+        var lateResult = (await lateResp.Content.ReadFromJsonAsync<TransferInboxResult>())!;
+        Assert.Equal("matched_needs_review", lateResult.Outcome);
+
+        var duringAudit = (await _client.GetFromJsonAsync<CartSummaryResponse>($"/api/v1/sessions/{session.SessionId}"))!;
+        Assert.Equal(BasketState.Auditing, duringAudit.BasketState);
+        Assert.NotNull(duringAudit.Audit);
+
+        // Staff completes the recount cleanly -> scan + final weight + commit MUST succeed (no deadlock!).
+        var scanTime = DateTime.UtcNow.AddMilliseconds(50);
+        var scanMove = await hub.InvokeAsync<CartMovementResult>("ReportCartMovement", session.SessionId,
+            new CartMovementRequest(Guid.NewGuid(), Guid.NewGuid(), duringAudit.LastMovementSequence + 1, boot,
+                scanTime, scanTime, [new CartMovementItemRequest(CartItemAction.Scan, Barcode, CartItemSource.Scanner)],
+                Weight: null) { AuditId = auditId });
+        var weightTime = scanTime.AddMilliseconds(50);
+        var weightMove = await hub.InvokeAsync<CartMovementResult>("ReportCartMovement", session.SessionId,
+            new CartMovementRequest(Guid.NewGuid(), Guid.NewGuid(), scanMove.Session.LastMovementSequence + 1, boot,
+                weightTime, weightTime, [], new BasketWeightDto(0, 100, true)) { AuditId = auditId });
+
+        var commitResp = await _client.PostAsJsonAsync($"/api/v1/sessions/{session.SessionId}/audit/commit",
+            new CartAuditCommand(Guid.NewGuid(), Guid.NewGuid(), weightMove.Session.LastMovementSequence + 1, boot, weightMove.Session.Version)
+            { AuditId = auditId });
+        Assert.Equal(HttpStatusCode.OK, commitResp.StatusCode);
+        var committed = (await commitResp.Content.ReadFromJsonAsync<CartMovementResult>())!;
+        Assert.Equal(BasketState.Verified, committed.Session.BasketState);
+        Assert.True(committed.Session.CanCheckout);
+    }
+
     private HubConnection CreateHub() =>
         new HubConnectionBuilder()
             .WithUrl(new Uri(_factory.Server.BaseAddress, "/hubs/cart"), options =>

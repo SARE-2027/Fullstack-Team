@@ -659,21 +659,17 @@ public sealed class CartPendingFlowTests : IAsyncLifetime
     }
 
     [Theory]
-    [InlineData("B", 200, 2000, false)]
-    [InlineData("D", 100, 1500, true)]
-    [InlineData("E", 60, 600, false)]
+    [InlineData("B", 200, 2000)]
+    [InlineData("D", 100, 1500)]
+    [InlineData("E", 60, 600)]
     public async Task KnownIngressDoesNotHideABlindExitBehindAPositiveZeroOrNegativeNetDelta(
-        string barcode, int weight, int price, bool ambiguous)
+        string barcode, int weight, int price)
     {
-        var original = await ReportAsync([Enter("A")], new(0, 100, true));
+        await ReportAsync([Enter("A")], new(0, 100, true));
+        // Even when the newly entered item ("D", 100g) has the same weight as the pre-existing item ("A", 100g),
+        // the inferred blind exit must resolve strictly against pre-movement basket contents (< report.Sequence),
+        // automatically removing "A" without offering "D" for swap fraud.
         var result = await ReportAsync([Enter(barcode)], new(100, weight, true));
-        if (ambiguous)
-        {
-            Assert.Equal(BasketState.Pending, result.Session.BasketState);
-            Assert.Equal(2, result.Session.ExitChoices.Count);
-            result = await _cart.InvokeAsync<CartMovementResult>("ConfirmExitChoice", _session,
-                await ChoiceAsync(result.Movement.MovementId, [original.Session.Items[0].Id]));
-        }
         Assert.Equal(BasketState.Verified, result.Session.BasketState);
         Assert.Equal(barcode, Assert.Single(result.Session.Items).Barcode);
         Assert.Equal(price, result.Session.TotalMinor);
@@ -1881,6 +1877,268 @@ public sealed class CartPendingFlowTests : IAsyncLifetime
         var result = CartExitQueue.Find([oldUnit, newUnit], report, [report]);
         Assert.Contains(result.Choices, choice => choice.SessionItemIds.SequenceEqual([oldUnit.Id]));
         Assert.Contains(result.Choices, choice => choice.SessionItemIds.SequenceEqual([newUnit.Id]));
+    }
+
+    [Fact]
+    public async Task ZeroPendingDistinctWeightDuplicateBarcodeExitRoutesToQueueInsteadOfCorruptingBill()
+    {
+        await _factory.InDatabaseAsync(async db =>
+        {
+            (await db.Products.SingleAsync()).WeightTolerancePercent = 3m;
+            var a = await db.ProductVariants.SingleAsync(v => v.Barcode == "A");
+            a.WeightG = 100; a.PriceMinor = 1000;
+            var b = await db.ProductVariants.SingleAsync(v => v.Barcode == "B");
+            b.WeightG = 100; b.PriceMinor = 5000;
+            await db.SaveChangesAsync();
+        });
+
+        // seq=1: Add A1 (100g, 1000) and B (100g, 5000).
+        var first = await ReportAsync([Enter("A"), Enter("B")], new(0, 200, true));
+        var a1Id = first.Session.Items.Single(i => i.Barcode == "A").Id;
+        var bId = first.Session.Items.Single(i => i.Barcode == "B").Id;
+
+        // Admin updates catalog weight & price for "A" to 200g / 2000.
+        await _factory.InDatabaseAsync(async db =>
+        {
+            var a = await db.ProductVariants.SingleAsync(v => v.Barcode == "A");
+            a.WeightG = 200; a.PriceMinor = 2000;
+            await db.SaveChangesAsync();
+        });
+
+        // seq=2: Add A2 (200g, 2000). Cart now has 400g and Pending == 0.
+        var second = await ReportAsync([Enter("A")], new(200, 400, true));
+        var a2Id = second.Session.Items.Single(i => i.Barcode == "A" && i.Id != a1Id).Id;
+
+        // seq=3: Remove A2 (200g) with Exit("A"). Must NOT eagerly remove A1 and auto-delete B!
+        var exited = await ReportAsync([Exit("A")], new(400, 200, true));
+        Assert.Equal(BasketState.Pending, exited.Session.BasketState);
+        Assert.False(exited.Session.CanCheckout);
+        Assert.Equal(3, exited.Session.Items.Count);
+        Assert.Contains(exited.Session.ExitChoices, c => c.SessionItemIds.SequenceEqual([a2Id]));
+        Assert.Contains(exited.Session.ExitChoices, c => c.SessionItemIds.OrderBy(x => x).SequenceEqual(new[] { a1Id, bId }.OrderBy(x => x)));
+
+        // Customer confirms A2 was removed -> A1 (1000) + B (5000) = 6000 remain cleanly billed.
+        var confirmed = await _cart.InvokeAsync<CartMovementResult>(
+            "ConfirmExitChoice", _session, await ChoiceAsync(exited.Session.CurrentExitMovementId!.Value, [a2Id]));
+        Assert.Equal(BasketState.Verified, confirmed.Session.BasketState);
+        Assert.True(confirmed.Session.CanCheckout);
+        Assert.Equal(6000, confirmed.Session.TotalMinor);
+        Assert.Equal(new[] { a1Id, bId }.OrderBy(x => x), confirmed.Session.Items.Select(i => i.Id).OrderBy(x => x));
+    }
+
+    [Fact]
+    public async Task SyntheticBlindExitExcludesSameMovementEnterUnitsPreventingSwapFraudAndPhantomAutoCancel()
+    {
+        await _factory.InDatabaseAsync(async db =>
+        {
+            (await db.Products.SingleAsync()).WeightTolerancePercent = 3m;
+            var a = await db.ProductVariants.SingleAsync(v => v.Barcode == "A");
+            a.WeightG = 100; a.PriceMinor = 1000;
+            var b = await db.ProductVariants.SingleAsync(v => v.Barcode == "B");
+            b.WeightG = 100; b.PriceMinor = 5000;
+            await db.SaveChangesAsync();
+        });
+
+        // Part A: Swap fraud (A=100g/1000 inside; Enter B=100g/5000 while unseen A exits -> actual=0).
+        // B entered in seq=2 and MUST NOT be eligible for seq=2's synthetic blind exit -> A auto-removed, B billed!
+        await ReportAsync([Enter("A")], new(0, 100, true));
+        var swapped = await ReportAsync([Enter("B")], new(100, 100, true));
+        Assert.Equal(BasketState.Verified, swapped.Session.BasketState);
+        Assert.True(swapped.Session.CanCheckout);
+        Assert.Equal(5000, swapped.Session.TotalMinor);
+        Assert.Equal("B", Assert.Single(swapped.Session.Items).Barcode);
+
+        // Part B: Phantom Enter C (300g) on non-empty cart (B=100g? use C=200g inside, phantom Enter A=100g with actual=0)
+        // MUST NOT silently auto-cancel A -> enters NeedsStaff (NO_EXIT_MATCH)!
+        await _factory.InDatabaseAsync(async db =>
+        {
+            var c = await db.ProductVariants.SingleAsync(v => v.Barcode == "C");
+            c.WeightG = 300;
+            await db.SaveChangesAsync();
+        });
+        await ReportAsync([Enter("C")], new(100, 400, true)); // Inside = [B(100g), C(300g)]
+        var phantom = await ReportAsync([Enter("E")], new(400, 400, true)); // E=60g doesn't match B(100g) or C(300g)
+        Assert.Equal(BasketState.NeedsStaff, phantom.Session.BasketState);
+        Assert.Equal("NO_EXIT_MATCH", phantom.Session.StaffRequestReason);
+        Assert.False(phantom.Session.CanCheckout);
+    }
+
+    [Fact]
+    public async Task HonestZeroDeltaSwapWithinToleranceRemainsVerifiedAndOutOfToleranceSwapFails()
+    {
+        await _factory.InDatabaseAsync(async db =>
+        {
+            (await db.Products.SingleAsync()).WeightTolerancePercent = 3m;
+            (await db.ProductVariants.SingleAsync(v => v.Barcode == "B")).WeightG = 100;
+            (await db.ProductVariants.SingleAsync(v => v.Barcode == "A")).WeightG = 102;
+            (await db.ProductVariants.SingleAsync(v => v.Barcode == "C")).WeightG = 500;
+            await db.SaveChangesAsync();
+        });
+
+        await ReportAsync([Enter("B")], new(0, 101, true));
+
+        // Honest swap: Exit B (100g ± 3%, actual 101g) + Enter A (102g ± 3%, actual 101g) -> actual = 0 within [-5..+9].
+        var swapped = await ReportAsync([Exit("B"), Enter("A")], new(101, 101, true));
+        Assert.Equal(BasketState.Verified, swapped.Session.BasketState);
+        Assert.True(swapped.Session.CanCheckout);
+        Assert.Equal("A", Assert.Single(swapped.Session.Items).Barcode);
+
+        // Out-of-tolerance zero-delta swap: Exit A (102g) + Enter C (500g) with actual = 0 must still fail!
+        var impossible = await ReportAsync([Exit("A"), Enter("C")], new(101, 101, true));
+        Assert.Equal(BasketState.NeedsStaff, impossible.Session.BasketState);
+        Assert.Equal("MOVEMENT_WEIGHT_MISMATCH", impossible.Session.StaffRequestReason);
+    }
+
+    [Fact]
+    public async Task OlderZeroPendingExitDoesNotLeakUncertaintyIntoLaterPendingAndChoiceReportsHeadroom()
+    {
+        await _factory.InDatabaseAsync(async db =>
+        {
+            (await db.Products.SingleAsync()).WeightTolerancePercent = 3m;
+            (await db.ProductVariants.SingleAsync(v => v.Barcode == "A")).WeightG = 1000;
+            (await db.ProductVariants.SingleAsync(v => v.Barcode == "B")).WeightG = 1000;
+            await db.SaveChangesAsync();
+        });
+
+        // Part A: A(1000g±3%, actual 1030g) + B(1000g±3%, actual 1000g), Pending=0.
+        var entered = await ReportAsync([Enter("A"), Enter("B")], new(0, 2030, true));
+        var aId = entered.Session.Items.Single(i => i.Barcode == "A").Id;
+
+        // Blind exit of 1030g while ExitPending == 0±0 (ambiguous between A and B).
+        var exit1 = await ReportAsync([], new(2030, 1000, true));
+        Assert.Equal(BasketState.Pending, exit1.Session.BasketState);
+        var exit1Id = exit1.Session.CurrentExitMovementId!.Value;
+
+        // Later standalone unknown 50g enters (Pending = 50±0).
+        await ReportAsync([], new(1000, 1050, true));
+
+        // Confirm Exit1 = [A]: zero-Pending Exit1 must not leak package tolerance into later-added 50±0g Pending!
+        var settled = await _cart.InvokeAsync<CartMovementResult>(
+            "ConfirmExitChoice", _session, await ChoiceAsync(exit1Id, [aId]));
+        Assert.Equal(BasketState.Pending, settled.Session.BasketState);
+        Assert.Equal(50, settled.Session.PendingWeightG);
+        Assert.Equal(0, settled.Session.PendingWeightUncertaintyG);
+
+        // Part B: Choice builder & PendingPart report non-zero PendingWeightG when headroom lives in ExitPendingUncertaintyG.
+        var report = new CartMovement
+        {
+            Id = Guid.NewGuid(), SessionId = _session, Sequence = 10, Status = CartMovementStatus.NeedsConfirmation,
+            UnconfirmedExitWeightG = 30, ExitWeightUncertaintyG = 0,
+            ExitPendingWeightG = 0, ExitPendingUncertaintyG = 30
+        };
+        Assert.Equal(30, CartExitQueue.PendingPart([], report));
+        var (choices, _) = CartExitChoiceBuilder.Find([], weight: 30, pending: 0,
+            exitWeightUncertainty: 0, pendingUncertainty: 30, requiredIds: [], allowedSelection: _ => true);
+        var pendingOnlyChoice = Assert.Single(choices);
+        Assert.Empty(pendingOnlyChoice.SessionItemIds);
+        Assert.Equal(30, pendingOnlyChoice.PendingWeightG);
+    }
+
+    [Fact]
+    public async Task BackwardClockClampsCheckConstraintTimestampsAndEmptyGuidsReturnValidationFailed()
+    {
+        // Part A: RemoveUnit clamps RemovedAt >= AddedAt even on backward clock skew.
+        var addedAt = new DateTime(2026, 12, 3, 10, 0, 10, DateTimeKind.Utc);
+        var unit = new SessionItem
+        {
+            Id = Guid.NewGuid(), SessionId = _session, VariantId = Guid.NewGuid(), Barcode = "A",
+            UnitPriceMinor = 1000, ExpectedWeightG = 100, WeightTolerancePercent = 3m,
+            BasketPresence = BasketPresence.Inside, AddedAt = addedAt
+        };
+        CartMovementProcessor.RemoveUnit(unit, addedAt.AddSeconds(-5));
+        Assert.Equal(addedAt, unit.RemovedAt);
+
+        // Part B: Empty PendingMovementId, empty AuditId, and FluentValidation errors all return 400 VALIDATION_FAILED.
+        using var adminClient = _factory.CreateClient();
+        adminClient.DefaultRequestHeaders.Authorization =
+            new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", _factory.CreateToken("Admin"));
+
+        var state = await SnapshotAsync();
+        var badExitConfirm = await adminClient.PostAsJsonAsync($"/api/v1/sessions/{_session}/exit-confirmation",
+            new ConfirmExitChoiceRequest(Guid.NewGuid(), Guid.NewGuid(), state.LastMovementSequence + 1, _boot, Guid.Empty, state.Version, []));
+        Assert.Equal(System.Net.HttpStatusCode.BadRequest, badExitConfirm.StatusCode);
+        Assert.Contains("VALIDATION_FAILED", await badExitConfirm.Content.ReadAsStringAsync());
+
+        var badAuditCommit = await adminClient.PostAsJsonAsync($"/api/v1/sessions/{_session}/audit/commit",
+            new CartAuditCommand(Guid.NewGuid(), Guid.NewGuid(), state.LastMovementSequence + 1, _boot, state.Version) { AuditId = Guid.Empty });
+        Assert.Equal(System.Net.HttpStatusCode.BadRequest, badAuditCommit.StatusCode);
+        Assert.Contains("VALIDATION_FAILED", await badAuditCommit.Content.ReadAsStringAsync());
+
+        var now = DateTime.UtcNow;
+        var badMovement = await adminClient.PostAsJsonAsync($"/api/v1/sessions/{_session}/movements",
+            new CartMovementRequest(Guid.NewGuid(), Guid.NewGuid(), Sequence: 0, _boot, now, now, [Enter("A")], new(0, 100, true)));
+        Assert.Equal(System.Net.HttpStatusCode.BadRequest, badMovement.StatusCode);
+        Assert.Contains("VALIDATION_FAILED", await badMovement.Content.ReadAsStringAsync());
+    }
+
+    [Fact]
+    public async Task SameMovementDifferentTrackEnterExitWithPendingDoesNotClearPendingOrBillDepartedUnit()
+    {
+        await _factory.InDatabaseAsync(async db =>
+        {
+            (await db.Products.SingleAsync()).WeightTolerancePercent = 3m;
+            var a = await db.ProductVariants.SingleAsync(v => v.Barcode == "A");
+            a.WeightG = 100; a.PriceMinor = 500;
+            await db.SaveChangesAsync();
+        });
+
+        // Seq 1: Unbilled expensive item X (97g) enters with no barcode -> Pending = 97g.
+        await ReportAsync([Enter(null)], new(0, 97, true));
+
+        // Seq 2: Dip cheap "A" (100g, 500 minor) in and out in one movement with different TrackIds (not exact TrackId match).
+        // Must cancel as round-trip NoChange: Pending MUST stay 97g, "A" MUST NOT be billed, CanCheckout MUST stay false!
+        var dipped = await ReportAsync([
+            Enter("A") with { TrackId = "t1" },
+            Exit("A") with { TrackId = "t2" }
+        ], new(97, 97, true));
+
+        Assert.Equal(BasketState.Pending, dipped.Session.BasketState);
+        Assert.False(dipped.Session.CanCheckout);
+        Assert.Empty(dipped.Session.Items);
+        Assert.Equal(97, dipped.Session.PendingWeightG);
+    }
+
+    [Fact]
+    public async Task SameMovementDifferentTrackEnterExitWhileExitQuestionOpenDoesNotTriggerNoExitMatch()
+    {
+        // Seq 1: A (100g) and D (100g) inside.
+        var initial = await ReportAsync([Enter("A"), Enter("D")], new(0, 200, true));
+        var aId = initial.Session.Items.Single(i => i.Barcode == "A").Id;
+
+        // Seq 2: Blind 100g exit opens Q1 (ambiguous between A and D).
+        var q1 = await ReportAsync([], new(200, 100, true));
+        Assert.Equal(BasketState.Pending, q1.Session.BasketState);
+
+        // Seq 3: Honest shopper dips B (200g) in and out in one movement with differing/null TrackId while Q1 is open.
+        await ReportAsync([
+            Enter("B") with { TrackId = "t1" },
+            Exit("B") with { TrackId = "t2" }
+        ], new(100, 100, true));
+
+        // Seq 4: Confirm Q1 = [A] -> must resolve cleanly to Verified with only D remaining (no false NO_EXIT_MATCH!).
+        var settled = await _cart.InvokeAsync<CartMovementResult>(
+            "ConfirmExitChoice", _session, await ChoiceAsync(q1.Session.CurrentExitMovementId!.Value, [aId]));
+        Assert.Equal(BasketState.Verified, settled.Session.BasketState);
+        Assert.True(settled.Session.CanCheckout);
+        Assert.Equal("D", Assert.Single(settled.Session.Items).Barcode);
+    }
+
+    [Fact]
+    public async Task TrackedRoundTripCombinedWithIdentifiedExitDoesNotThrowNullReferenceException()
+    {
+        await ReportAsync([Enter("A")], new(0, 100, true));
+
+        // Same-movement tracked round-trip of B ("t1") alongside an identified Exit of A ("t2").
+        var result = await ReportAsync([
+            Enter("B") with { CameraId = "c1", TrackId = "t1" },
+            Exit("B") with { CameraId = "c1", TrackId = "t1" },
+            Exit("A") with { CameraId = "c1", TrackId = "t2" }
+        ], new(100, 0, true));
+
+        Assert.Equal(BasketState.Verified, result.Session.BasketState);
+        Assert.True(result.Session.CanCheckout);
+        Assert.Empty(result.Session.Items);
+        Assert.Equal(0, result.Session.TotalMinor);
     }
 
     private async Task<CartMovementRequest> RequestAsync(IReadOnlyList<CartMovementItemRequest> items, BasketWeightDto? weight = null)

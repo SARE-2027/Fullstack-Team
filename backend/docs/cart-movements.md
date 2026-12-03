@@ -138,9 +138,17 @@ Pending does not prove that every piece was billed: one smaller piece can still
 come from Pending while another comes from the invoice. Such alternatives remain a question.
 
 For a known invoice-only exit that matches its package-weight range, variation
-inside that range does not subtract nominal residual grams from Pending. Matching
-duplicate invoice SKUs use the original explicit ID/scoped track or saved purchase
-order, preserving stored prices. All automatic settlements still respect FIFO.
+inside that range does not reduce the Pending upper bound (`minRemoved = 0`) or
+consume Pending for later queued exits (`RawPendingConsumed = 0`); `SettleExit`
+may still widen the Pending lower bound within the report's causal Pending
+headroom (`ExitPendingWeightG + ExitPendingUncertaintyG`), and `RefreshBasketState`
+re-tightens it against the absolute scale reading. Duplicate invoice SKUs with
+identical weight snapshots use the original explicit ID/scoped track or saved
+purchase order, preserving stored prices; when duplicate invoice SKUs have
+different weight snapshots (e.g., after a mid-session catalog weight edit), the
+exit routes through `CartExitQueue` so the scale resolves the right unit. All
+automatic settlements still respect FIFO, and queued exits only match units placed
+strictly before the exit movement (`placementSequence < report.Sequence`).
 
 For an exit larger than Pending, the shopper may select invoice units that explain
 some of the exit. Example: milk=1000g, Pending=200g, exit=1100g. Selecting milk removes
@@ -293,7 +301,7 @@ one physical piece; repeated pieces have separate server IDs.
   current catalog prices for additional counted pieces. A failed commit leaves it unchanged.
 
 Checkout and payment flows are documented in [payments.md](payments.md); shelf pickup
-correlation is documented in [smart-shelves.md](smart-shelves.md). The admin
+correlation is documented in [shelf-signalr.md](shelf-signalr.md). The admin
 `POST /api/v1/sessions/{sessionId}/checkout` endpoint closes/recalculates a session and
 emits `CheckoutSuccess` with receipt information.
 
@@ -372,8 +380,10 @@ still contains items that may already have left the scale).
   on scale) and immediately recovers the exact **`Pending = 100g ± 0g`**.
 - **Simultaneous entry + known exit uncertainty collapse:** Sugar (`1030g`) + unknown (`100g`)
   enter together (`Pending = 130 ± 30g`, `[100..160]`). Sugar later exits (`1130g → 100g`).
-  `SettleExit` adds `0g` uncertainty (`IsKnownInvoiceExit`), and `RefreshBasketState` intersects
-  `[100..160]` with `I_scale = [100..100]`, collapsing stale sugar uncertainty to **`Pending = 100g ± 0g`**.
+  `SettleExit` keeps the upper bound at `160g` (`minRemoved = 0` for `IsKnownInvoiceExit`) while
+  widening the lower bound conservatively within the report's Pending headroom (`[40..160]`), and
+  `RefreshBasketState` immediately intersects it with `I_scale = [100..100]`, collapsing stale
+  sugar uncertainty to **`Pending = 100g ± 0g`**.
 - **Emptied cart auto-recovery:** Sugar (`1030g`) + unknown (`100g`) enter (`130 ± 30g`);
   unknown `100g` exits (`Pending = 30 ± 30g`, `[0..60]` while sugar remains inside); sugar
   `1030g` then exits (`O = 0g`, empty invoice). Intersecting `[0..60]` with `I_scale = [0..0]`
@@ -409,6 +419,6 @@ dotnet ef database update --project backend/SARE.Infrastructure --startup-projec
 
 Migration generation/SQL inspection does not apply it to PostgreSQL. Integration tests
 use SQLite and do not verify physical camera or sensor accuracy. See
-[payments.md](payments.md), [smart-shelves.md](smart-shelves.md), and
+[payments.md](payments.md), [shelf-signalr.md](shelf-signalr.md), and
 [session-realtime.md](session-realtime.md) for payments, session claim/ownership,
 shelf correlation, and live updates.
