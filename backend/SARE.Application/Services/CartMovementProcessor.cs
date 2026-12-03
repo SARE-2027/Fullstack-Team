@@ -43,7 +43,7 @@ public sealed class CartMovementProcessor(IOptions<CartMovementOptions> options,
             .Concat(additions).Where(item => item.Source == CartItemSource.Scanner
                 && item.BasketPresence == BasketPresence.Unconfirmed && !cancelled.Contains(item.Id)).ToList();
         var actual = movement.HasBasketChange ? (long)movement.WeightAfterG!.Value - movement.WeightBeforeG!.Value : 0;
-        var roundTrips = RoundTrips(movement.Items, inside, session.PendingWeightG > 0, exitQuestionOpen, actual);
+        var roundTrips = RoundTrips(movement, inside, waiting, session.PendingWeightG > 0, exitQuestionOpen, actual);
         changes.AddRange(roundTrips.Select(item => new Change(item, null, CartItemEffect.NoChange)));
         var unknownEntries = new List<CartMovementItem>();
         var exits = new List<CartMovementItem>();
@@ -194,13 +194,14 @@ public sealed class CartMovementProcessor(IOptions<CartMovementOptions> options,
             var minAdded = Math.Max(0L, remainder - physicalUncertainty);
             if (maxAdded <= 0 || (long)session.PendingWeightG + minAdded > 1_000_000)
                 return Review(session, movement, "MOVEMENT_WEIGHT_MISMATCH", additions);
-            if (remainder <= 0)
+            if (remainder <= 0 || session.PendingWeightG < session.PendingWeightUncertaintyG)
             {
-                // A heavy known Enter below nominal (within tolerance) can offset a lighter simultaneous unknown Enter
-                // so remainder <= 0 while [0, remainder + physicalUncertainty] still contains valid positive unknown mass.
+                // Use exact interval addition [deltaMin + minAdded, deltaMax + maxAdded] when a heavy known Enter
+                // offsets a lighter unknown Enter (remainder <= 0) or when prior PendingWeightG < PendingWeightUncertaintyG
+                // (avoiding negative slack loosening the lower bound below deltaMin + minAdded).
                 var deltaMin = Math.Max(0L, (long)session.PendingWeightG - session.PendingWeightUncertaintyG);
                 var deltaMax = (long)session.PendingWeightG + session.PendingWeightUncertaintyG;
-                var nextLow = deltaMin;
+                var nextLow = deltaMin + minAdded;
                 var nextHigh = Math.Min(1_000_000L, deltaMax + maxAdded);
                 if (nextLow == 0 && nextHigh == 1)
                 {
@@ -421,13 +422,14 @@ public sealed class CartMovementProcessor(IOptions<CartMovementOptions> options,
     };
 
     private static List<CartMovementItem> RoundTrips(
-        IEnumerable<CartMovementItem> items,
+        CartMovement movement,
         List<SessionItem> inside,
+        List<SessionItem> waiting,
         bool hasPending,
         bool exitQuestionOpen,
         long actual)
     {
-        var all = items.ToList();
+        var all = movement.Items.ToList();
         // Pass 1: Exact tracked physical round-trips (same camera, trackId, and barcode).
         var matched = all
             .Where(item => item.Action is CartItemAction.Enter or CartItemAction.Exit
@@ -442,8 +444,9 @@ public sealed class CartMovementProcessor(IOptions<CartMovementOptions> options,
         // Pass 2: Pair remaining confirmed same-barcode Enter+Exit observations in the same movement
         // (even with differing/null TrackId) so a dip-in-and-out never leaves a new unit billed while
         // deferring its matching Exit into CartExitQueue (where PlacementSequence < report.Sequence hides it).
-        // Exception: when Pending == 0, no exit question is open, actual != 0, and an existing Inside unit
-        // of the same barcode has a different catalog weight snapshot, allow the weight-changing swap.
+        // Exceptions when Pending == 0 and no exit question is open:
+        //   1. Swapping a newly scanned waiting (Unconfirmed) unit for an existing Inside unit of the same barcode.
+        //   2. Swapping an existing Inside unit whose catalog weight snapshot differs from the new Enter when actual != 0.
         var entersByBarcode = all
             .Where(item => item.Action == CartItemAction.Enter && item.ReasonCode is null
                 && !string.IsNullOrWhiteSpace(item.DetectedBarcode) && !matchedSet.Contains(item))
@@ -465,11 +468,28 @@ public sealed class CartMovementProcessor(IOptions<CartMovementOptions> options,
                         || unit.WeightTolerancePercent != enterList[0].WeightTolerancePercent));
             if (allowDistinctWeightSwap) continue;
 
-            var pairs = Math.Min(enterList.Count, exitList.Count);
+            var swapReserve = !hasPending && !exitQuestionOpen
+                ? Math.Min(
+                    waiting.Count(unit => unit.Barcode == enterGroup.Key),
+                    inside.Count(unit => unit.Barcode == enterGroup.Key))
+                : 0;
+
+            var pairs = Math.Min(enterList.Count - swapReserve, exitList.Count - swapReserve);
+            if (pairs <= 0) continue;
+
+            // Keep exits that match an existing Inside unit's TrackId reserved for the swap; pair non-matching exits first.
+            var orderedExits = swapReserve > 0
+                ? exitList.OrderBy(exit => !string.IsNullOrWhiteSpace(exit.TrackId)
+                    && inside.Any(unit => unit.Barcode == enterGroup.Key
+                        && unit.BasketTrackId == exit.TrackId
+                        && unit.BasketCameraId == exit.CameraId
+                        && unit.BasketDeviceBootId == movement.DeviceBootId) ? 1 : 0).ToList()
+                : exitList;
+
             for (var i = 0; i < pairs; i++)
             {
                 matched.Add(enterList[i]);
-                matched.Add(exitList[i]);
+                matched.Add(orderedExits[i]);
             }
         }
 

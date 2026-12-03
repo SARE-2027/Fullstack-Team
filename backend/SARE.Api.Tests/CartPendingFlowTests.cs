@@ -2141,6 +2141,83 @@ public sealed class CartPendingFlowTests : IAsyncLifetime
         Assert.Equal(0, result.Session.TotalMinor);
     }
 
+    [Fact]
+    public async Task SameSkuSwapBetweenScannedWaitingUnitAndInsideUnitDoesNotDoubleBill()
+    {
+        await _factory.InDatabaseAsync(async db =>
+        {
+            (await db.Products.SingleAsync()).WeightTolerancePercent = 3m;
+            await db.SaveChangesAsync();
+        });
+
+        // Seq 1: Place unit1 ("A", 100g, 1000 minor) with TrackId="t1".
+        var first = await ReportAsync([Enter("A") with { CameraId = "c1", TrackId = "t1" }], new(0, 100, true));
+        var unit1Id = Assert.Single(first.Session.Items).Id;
+
+        // Seq 2: Scan replacement unit2 ("A") -> enters waiting as Unconfirmed.
+        var scanned = await ReportAsync([Scan("A")], weight: null);
+        Assert.Equal(2, scanned.Session.Items.Count);
+        var unit2Id = scanned.Session.Items.Single(i => i.Id != unit1Id).Id;
+
+        // Seq 3: Place unit2 ("t2") and remove unit1 ("t1") in one movement -> must confirm unit2 and remove unit1 (no 2x charge!).
+        var swapped = await ReportAsync([
+            Enter("A") with { CameraId = "c1", TrackId = "t2" },
+            Exit("A") with { CameraId = "c1", TrackId = "t1" }
+        ], new(100, 100, true));
+
+        Assert.Equal(BasketState.Verified, swapped.Session.BasketState);
+        Assert.True(swapped.Session.CanCheckout);
+        Assert.Equal(1000, swapped.Session.TotalMinor);
+        var remaining = Assert.Single(swapped.Session.Items);
+        Assert.Equal(unit2Id, remaining.Id);
+        Assert.Equal(BasketPresence.Inside, remaining.BasketPresence);
+    }
+
+    [Fact]
+    public async Task RefreshBasketStateOverweightGuardMarksDecisionNeedsConfirmationInPendingMovements()
+    {
+        await _factory.InDatabaseAsync(async db =>
+        {
+            (await db.Products.SingleAsync()).WeightTolerancePercent = 3m;
+            await db.SaveChangesAsync();
+        });
+
+        // Seq 1: Known Enter MILK (1000g ± 3% -> [970..1030], actual 1030g).
+        await ReportAsync([Enter("MILK")], new(0, 1030, true));
+
+        // Seq 2: Known Exit MILK with hidden 60g sneak-in (1030 -> 60, actual -970 fits [-1030..-970]).
+        // Overweight guard catches observed 60g > 0g and MUST mark decision NeedsConfirmation so PendingMovements is non-empty!
+        var caught = await ReportAsync([Exit("MILK")], new(1030, 60, true));
+        Assert.Equal(BasketState.Pending, caught.Session.BasketState);
+        Assert.False(caught.Session.CanCheckout);
+        Assert.Equal(60, caught.Session.PendingWeightG);
+        Assert.Equal(0, caught.Session.PendingWeightUncertaintyG);
+        Assert.Equal("NeedsConfirmation", caught.Movement.Status);
+        var pendingMovement = Assert.Single(caught.Session.PendingMovements);
+        Assert.Equal(caught.Movement.MovementId, pendingMovement.MovementId);
+        Assert.Equal("UNIDENTIFIED_WEIGHT", pendingMovement.ReasonCode);
+    }
+
+    [Fact]
+    public async Task PositiveResidualPendingAdditionPreservesTightLowerBoundWhenPendingLessThanUncertainty()
+    {
+        await _factory.InDatabaseAsync(async db =>
+        {
+            (await db.Products.SingleAsync()).WeightTolerancePercent = 3m;
+            await db.SaveChangesAsync();
+        });
+
+        // Seq 1: Known MILK (1000g ± 3%, actual 970g) + unknown U1 (40g) -> actual = 1010 -> Pending = 10 ± 30g ([0, 40]).
+        var first = await ReportAsync([Enter("MILK"), Enter(null)], new(0, 1010, true));
+        Assert.Equal(10, first.Session.PendingWeightG);
+        Assert.Equal(30, first.Session.PendingWeightUncertaintyG);
+
+        // Seq 2: Standalone unknown U2 (50g, 0 uncertainty) -> true interval [0+50, 40+50] = [50, 90] -> 70 ± 20g!
+        var second = await ReportAsync([Enter(null)], new(1010, 1060, true));
+        Assert.Equal(70, second.Session.PendingWeightG);
+        Assert.Equal(20, second.Session.PendingWeightUncertaintyG);
+    }
+
     private async Task<CartMovementRequest> RequestAsync(IReadOnlyList<CartMovementItemRequest> items, BasketWeightDto? weight = null)
     {
         var state = await SnapshotAsync();

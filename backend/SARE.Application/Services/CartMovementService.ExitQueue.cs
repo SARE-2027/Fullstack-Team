@@ -146,6 +146,7 @@ public sealed partial class CartMovementService
                 session.PendingWeightG = (int)(observed - knownWeight);
                 session.PendingWeightUncertaintyG = (int)Math.Min(1_000_000, range.Max - knownWeight);
                 session.BasketState = BasketState.Pending;
+                decision.Status = CartMovementStatus.NeedsConfirmation;
                 decision.ReasonCode = "UNIDENTIFIED_WEIGHT";
                 return;
             }

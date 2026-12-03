@@ -625,6 +625,37 @@ public sealed class CartAuditFlowTests : IAsyncLifetime
         Assert.False(result.Session.CanCheckout);
     }
 
+    [Fact]
+    public async Task DelayedPreWeightScanWithLeadingDeviceClockDoesNotDoubleBillAfterAuditCommit()
+    {
+        var audit = await StartAsync();
+        var piNow = DateTime.UtcNow.AddSeconds(5); // Pi clock leads server by +5s (within 60s skew allowance).
+
+        // Audit scan + final stable weight captured with leading Pi clock (+5s).
+        var auditScan = (await MovementAsync([Scan("A")], audit: audit)) with { StartedAtUtc = piNow.AddSeconds(-1), EndedAtUtc = piNow.AddSeconds(-1) };
+        await _cart.InvokeAsync<CartMovementResult>("ReportCartMovement", _session, auditScan);
+        var auditWeight = (await MovementAsync([], new(0, 100, true), audit: audit)) with { StartedAtUtc = piNow, EndedAtUtc = piNow };
+        await _cart.InvokeAsync<CartMovementResult>("ReportCartMovement", _session, auditWeight);
+
+        // Staff commits at server time (~piNow - 5s); LastAuditCompletedAtUtc must cover piNow (LastWeightAtUtc).
+        var committed = await AdminAsync("commit", audit);
+        Assert.Equal(BasketState.Verified, committed.Session.BasketState);
+        Assert.Equal(1000, committed.Session.TotalMinor);
+
+        // Delayed unattributed scan captured 2s BEFORE auditWeight (piNow - 2s > server commit time) arrives after commit.
+        // Must route to ReportReviewAsync as REVIEW_TELEMETRY_ONLY instead of double-billing "A"!
+        var delayedPreWeightScan = (await MovementAsync([Scan("A")], weight: null, audit: null)) with
+        {
+            StartedAtUtc = piNow.AddSeconds(-2),
+            EndedAtUtc = piNow.AddSeconds(-2)
+        };
+        var result = await _cart.InvokeAsync<CartMovementResult>("ReportCartMovement", _session, delayedPreWeightScan);
+        Assert.Equal(BasketState.Verified, result.Session.BasketState);
+        Assert.Equal("REVIEW_TELEMETRY_ONLY", result.Movement.ReasonCode);
+        Assert.Equal(1000, result.Session.TotalMinor);
+        Assert.Single(result.Session.Items);
+    }
+
     private async Task<Guid> StartAsync()
     {
         await _cart.InvokeAsync<CartMovementResult>("RequestStaff", _session, await CommandAsync());

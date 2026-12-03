@@ -132,7 +132,13 @@ public sealed partial class CartMovementService
             pending.ResolvedByMovementId = decision.Id;
         }
 
-        audit.CompletedAtUtc = session.LastAuditCompletedAtUtc = Microseconds(now);
+        var completedAt = Microseconds(now);
+        audit.CompletedAtUtc = completedAt;
+        // Gate post-audit routing against max(server commit time, device verified weight time) so a slightly
+        // leading Pi clock cannot let a pre-weight unattributed scan bypass ReportReviewAsync and double-bill.
+        session.LastAuditCompletedAtUtc = audit.LastWeightAtUtc.HasValue && audit.LastWeightAtUtc.Value > completedAt
+            ? audit.LastWeightAtUtc.Value
+            : completedAt;
         audit.CompletedByUserId = adminUserId;
         session.TotalMinor = (int)total;
         session.PendingWeightG = session.PendingWeightUncertaintyG = 0;

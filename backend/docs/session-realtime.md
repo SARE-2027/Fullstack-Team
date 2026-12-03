@@ -49,8 +49,8 @@ Each session contains:
 - `sessionId`, `cartId`, `userId`, `userName`, and `status`.
 - `totalMinor`, `itemsCount`, `startedAt`, and `items`.
 - `updatedAt`, `version`, `closedAt`, `closedByUserId`, and `closeReason`.
-- `lastMovementSequence`, `basketWeightG`, `expectedBasketWeightG`, and `pendingMovements`.
-- `pendingWeightG`, `basketState` (Verified=0, Pending=1, NeedsStaff=2, Auditing=3), `exitChoices` and `canCheckout`.
+- `lastMovementSequence`, `basketWeightG`, `expectedBasketWeightG`, `pendingMovements`, `currentExitMovementId`, and `unconfirmedExitWeightG`.
+- `pendingWeightG`, `basketState` (Verified=0, Pending=1, NeedsStaff=2, Auditing=3), `exitChoices`, `canCheckout`, `activePayment`, and `lastPayment`.
 - `pendingWeightUncertaintyG`, `staffRequestedAt`, `staffRequestReason`, and nullable
   `audit` with the live recount list. Auditing=3 freezes normal accounting. See
   [staff recount and percentage tolerance](cart-staff-audit.md).
